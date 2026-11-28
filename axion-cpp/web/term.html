@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Axion · Terminal</title>
+<!-- xterm.js servido pelo próprio axiond (sem CDN — funciona offline/na LAN) -->
+<link rel="stylesheet" href="/term/xterm.css">
+<script src="/term/xterm.js"></script>
+<style>
+  /* fontes Google servidas pelo axiond (public/fonts → /fonts) */
+  @font-face { font-family: "Space Grotesk"; font-style: normal; font-weight: 300 700;
+    font-display: swap; src: url("/fonts/SpaceGrotesk.woff2") format("woff2"); }
+  @font-face { font-family: "Inter"; font-style: normal; font-weight: 100 900;
+    font-display: swap; src: url("/fonts/Inter.woff2") format("woff2"); }
+  @font-face { font-family: "Geist"; font-style: normal; font-weight: 100 900;
+    font-display: swap; src: url("/fonts/Geist.woff2") format("woff2"); }
+  @font-face { font-family: "Manrope"; font-style: normal; font-weight: 200 800;
+    font-display: swap; src: url("/fonts/Manrope.woff2") format("woff2"); }
+  @font-face { font-family: "Material Symbols Rounded"; font-style: normal; font-weight: 100 700;
+    font-display: block; src: url("/fonts/MaterialSymbolsRounded.woff2") format("woff2"); }
+  .msr { font-family: "Material Symbols Rounded"; font-weight: normal; font-style: normal;
+    line-height: 1; letter-spacing: normal; text-transform: none; display: inline-block;
+    white-space: nowrap; direction: ltr; -webkit-font-feature-settings: "liga";
+    -webkit-font-smoothing: antialiased; user-select: none; vertical-align: middle;
+    font-variation-settings: "FILL" 0, "wght" 500, "GRAD" 0, "opsz" 24; }
+  :root { --bg:#050810; --panel:rgba(18,26,48,.55); --line:rgba(96,140,255,.18);
+          --line2:rgba(120,170,255,.3); --text:#eaf1ff; --mut:#8fa3cf; --acc:#4da3ff; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; background: var(--bg); color: var(--text);
+    font-family: "Inter", ui-sans-serif, system-ui, sans-serif; overflow: hidden; }
+  .bgfx { position: fixed; inset: -20%; z-index: 0; pointer-events: none;
+    background:
+      radial-gradient(42% 38% at 18% 22%, rgba(47,123,255,.16), transparent 70%),
+      radial-gradient(38% 42% at 82% 78%, rgba(77,163,255,.12), transparent 70%),
+      radial-gradient(30% 30% at 60% 10%, rgba(124,196,255,.08), transparent 70%);
+    filter: blur(2px); animation: drift 26s ease-in-out infinite alternate; }
+  @keyframes drift { 50% { transform: translate(3vmax,2vmax) scale(1.08); } }
+  .wrap { position: relative; z-index: 1; display: flex; flex-direction: column; height: 100dvh; }
+  header { display: flex; align-items: center; gap: 10px; padding: 10px 16px;
+    background: rgba(7,11,22,.55); backdrop-filter: blur(22px) saturate(1.5);
+    border-bottom: 1px solid var(--line); }
+  header b { letter-spacing: .04em; }
+  .dot { width: 8px; height: 8px; border-radius: 99px; background: #5ee8a4;
+    box-shadow: 0 0 10px #5ee8a4; animation: pulse 2.2s infinite; }
+  @keyframes pulse { 70% { box-shadow: 0 0 0 8px rgba(94,232,164,0); } }
+  header .spacer { flex: 1; }
+  a.back, button.btn { color: var(--mut); text-decoration: none; font-size: 13px; font-weight: 700;
+    border: 1px solid var(--line); border-radius: 11px; padding: 6px 12px; cursor: pointer;
+    background: transparent; transition: all .18s; }
+  a.back:hover, button.btn:hover { color: var(--text); border-color: var(--line2);
+    transform: translateY(-1px); }
+  #tshell { flex: 1; padding: 8px 10px 14px; min-height: 0; }
+  .xterm .xterm-viewport { background: transparent !important; }
+  .xterm-viewport::-webkit-scrollbar { width: 8px; }
+  .xterm-viewport::-webkit-scrollbar-thumb { background: rgba(96,140,255,.3); border-radius: 8px; }
+  #bar { display: flex; gap: 8px; align-items: center; padding: 8px 16px 10px;
+    background: rgba(7,11,22,.55); backdrop-filter: blur(22px);
+    border-top: 1px solid var(--line); color: var(--mut); font-size: 12px; }
+  #bar .url { font-family: ui-monospace, monospace; color: var(--acc); opacity: .9; }
+  #bar .spacer { flex: 1; }
+  #bar span:last-child { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  @media (max-width: 640px) { #bar span:last-child { display: none; } }
+  @media (max-width: 640px) { header b span.v { display: none; } }
+</style>
+</head>
+<body>
+<div class="bgfx"></div>
+<div class="wrap">
+  <header>
+    <svg width="24" height="24" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+      <circle cx="24" cy="24" r="5" fill="#4da3ff"/>
+      <circle cx="24" cy="24" r="9" stroke="#7cc4ff" stroke-width="1.4" opacity=".8"/>
+      <ellipse cx="24" cy="24" rx="21" ry="8" stroke="#4da3ff" stroke-width="1.6" transform="rotate(30 24 24)"/>
+      <ellipse cx="24" cy="24" rx="21" ry="8" stroke="#4da3ff" stroke-width="1.6" transform="rotate(-30 24 24)"/>
+      <ellipse cx="24" cy="24" rx="21" ry="8" stroke="#2f7bff" stroke-width="1.6"/>
+      <circle cx="42" cy="16" r="2.4" fill="#bfe0ff"/>
+      <circle cx="7" cy="30" r="2.4" fill="#bfe0ff"/>
+    </svg>
+    <b style="font-family:'Space Grotesk',sans-serif;letter-spacing:-.015em">Axion<span class="v"> · Terminal</span></b>
+    <span class="dot" id="st"></span>
+    <span id="sttxt" style="color:var(--mut);font-size:12.5px">conectando…</span>
+    <span class="spacer"></span>
+    <button class="btn" id="btn-new"><span class="msr" style="font-size:15px">restart_alt</span>&nbsp; novo bash</button>
+    <a class="btn" href="/"><span class="msr" style="font-size:15px">chat</span>&nbsp; chat</a>
+  </header>
+  <div id="tshell"></div>
+  <div id="bar">
+    <span>bash real em PTY</span>
+    <span>·</span>
+    <span class="url" id="apiurl">/api/term</span>
+    <span>·</span>
+    <span>Ctrl+Enter = novo bash · Ctrl+C matou o processo? só dar novo bash</span>
+    <span class="spacer"></span>
+    <span style="opacity:.75">A57 User ~ [suxd@gentoo] · llama.cpp (MIT) · nlohmann/json (MIT) · xterm.js (MIT)</span>
+  </div>
+</div>
+<script>
+(function () {
+  var API = window.location.origin;
+  // v1.0: o site guarda o token em "ax_tok" (lib/api.ts) — "ax_key" é legado
+  var key = localStorage.getItem("ax_tok") || localStorage.getItem("ax_key") || "";
+  var es = null, term = null, ptyId = null, opened = false;
+
+  function status(txt, ok) {
+    document.getElementById("sttxt").textContent = txt;
+    document.getElementById("st").style.background = ok ? "#5ee8a4" : "#ff6b7a";
+    document.getElementById("st").style.boxShadow = "0 0 10px " + (ok ? "#5ee8a4" : "#ff6b7a");
+  }
+
+  function newShell() {
+    if (es) { es.close(); es = null; }
+    fetch(API + "/api/term/new", { method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key: key }) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (!j.id) throw new Error("sem id");
+        ptyId = j.id;
+        if (term) term.reset(); else boot();
+        connect();
+      })
+      .catch(function (e) {
+        status("sem terminal (" + e.message + ")", false);
+        if (term) term.writeln("\r\n\x1b[38;5;203m[erro ao criar bash: " + e.message + "]\x1b[0m");
+      });
+  }
+
+  function boot() {
+    term = new Terminal({
+      cursorBlink: true, fontSize: 13.5, fontFamily: "ui-monospace, 'Cascadia Mono', Menlo, monospace",
+      theme: { background: "transparent", foreground: "#eaf1ff", cursor: "#4da3ff",
+               selectionBackground: "rgba(77,163,255,.35)",
+               black: "#0a0f1e", red: "#ff6b7a", green: "#5ee8a4", yellow: "#ffc46b",
+               blue: "#4da3ff", magenta: "#c79bff", cyan: "#7cc4ff", white: "#eaf1ff" },
+      allowProposedApi: true
+    });
+    term.open(document.getElementById("tshell"));
+    term.onData(function (d) {
+      if (!ptyId) return;
+      fetch(API + "/api/term/input", { method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: ptyId, data: d, key: key }) }).catch(function () {});
+    });
+    term.onResize(function (sz) {
+      if (!ptyId) return;
+      fetch(API + "/api/term/resize", { method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: ptyId, cols: sz.cols, rows: sz.rows, key: key }) }).catch(function () {});
+    });
+    // Ctrl+Enter → novo bash (atalho do lado de cá — Ctrl+C segue pro PTY)
+    term.attachCustomKeyEventHandler(function (ev) {
+      if (ev.type === "keydown" && ev.ctrlKey && ev.key === "Enter") { newShell(); return false; }
+      return true;
+    });
+    window.addEventListener("resize", function () { fit(); });
+    fit();
+  }
+
+  function fit() {
+    // fit sem o addon: calcula pela célula medida
+    var el = document.getElementById("tshell");
+    if (!term || !el.clientWidth) return;
+    var probe = document.createElement("div");
+    probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre;";
+    probe.textContent = "0".repeat(20);
+    el.appendChild(probe);
+    var cw = probe.getBoundingClientRect().width / 20 || 8.4;
+    var lh = term._core ? term._core._renderService.dimensions.css.cell.height : 17;
+    el.removeChild(probe);
+    var cols = Math.max(20, Math.floor(el.clientWidth / cw) - 2);
+    var rows = Math.max(6, Math.floor(el.clientHeight / (lh || 17)) - 1);
+    if (term.cols !== cols || term.rows !== rows) term.resize(cols, rows);
+  }
+
+  function connect() {
+    status("conectando…", true);
+    es = new EventSource(API + "/api/term/stream?id=" + encodeURIComponent(ptyId) + "&key=" + encodeURIComponent(key));
+    es.addEventListener("message", function (ev) {
+      try {
+        var j = JSON.parse(ev.data);
+        if (j.type === "hello") { status("bash ao vivo", true); opened = true; fit(); }
+        if (j.type === "out" && term) term.write(j.text);
+      } catch (e) {}
+    });
+    es.onerror = function () {
+      status(opened ? "conexão caiu — Ctrl+Enter p/ novo" : "sem conexão", false);
+      if (es) { es.close(); es = null; }
+    };
+  }
+
+  document.getElementById("btn-new").addEventListener("click", newShell);
+  document.getElementById("apiurl").textContent = window.location.host + "/api/term";
+  newShell();
+
+  // v1.0: o terminal segue o que a conta configurou no site (fonte da UI + cursor).
+  // /api/prefs é auth Bearer; qualquer erro é silencioso — o terminal funciona do mesmo jeito.
+  // Mesmos SVGs dos presets de lib/theme/cursors.ts (base 32px; uri(size) reescreve o tamanho).
+  var HALO = '<circle cx="16" cy="16" r="15" fill="rgba(255,255,255,.07)" stroke="rgba(191,224,255,.22)" stroke-width="1"/>';
+  function mk(body, h) {
+    return { h: h, uri: function (size) {
+      var svg = body.replace('width="32" height="32"', 'width="' + size + '" height="' + size + '"');
+      return "data:image/svg+xml," + encodeURIComponent(svg);
+    } };
+  }
+  var PRESETS = {
+    "atom": mk('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">' + HALO + '<g fill="none" stroke="#4da3ff" stroke-width="1.5" opacity=".9"><ellipse cx="16" cy="16" rx="13" ry="5.5"/><ellipse cx="16" cy="16" rx="13" ry="5.5" transform="rotate(60 16 16)"/><ellipse cx="16" cy="16" rx="13" ry="5.5" transform="rotate(120 16 16)"/></g><circle cx="16" cy="16" r="3.2" fill="#4da3ff"/><circle cx="16" cy="16" r="1.5" fill="#eaf1ff"/></svg>', [16, 16]),
+    "dot-neon": mk('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">' + HALO + '<circle cx="16" cy="16" r="12" fill="rgba(77,163,255,.16)"/><circle cx="16" cy="16" r="8" fill="rgba(77,163,255,.3)"/><circle cx="16" cy="16" r="4.6" fill="#4da3ff"/><circle cx="16" cy="16" r="1.7" fill="#eaf1ff"/></svg>', [16, 16]),
+    "arrow-glass": mk('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><path d="M5 3 L5 26 L11.5 20.5 L15.5 28.5 L19.5 26.5 L15.8 19 L23 19 Z" fill="rgba(234,241,255,.82)" stroke="#4da3ff" stroke-width="1.5" stroke-linejoin="round"/></svg>', [5, 3]),
+    "crosshair": mk('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">' + HALO + '<g stroke="#4da3ff" stroke-width="1.6" stroke-linecap="round" fill="none"><path d="M16 3 V12 M16 20 V29 M3 16 H12 M20 16 H29"/></g><circle cx="16" cy="16" r="7.5" fill="none" stroke="rgba(191,224,255,.55)" stroke-width="1.2"/><circle cx="16" cy="16" r="1.6" fill="#bfe0ff"/></svg>', [16, 16]),
+    "spark": mk('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">' + HALO + '<path d="M16 2 C17.4 10 19 12.6 27 16 C19 19.4 17.4 22 16 30 C14.6 22 13 19.4 5 16 C13 12.6 14.6 10 16 2 Z" fill="#4da3ff" stroke="rgba(234,241,255,.7)" stroke-width="1"/><circle cx="16" cy="16" r="1.6" fill="#eaf1ff"/></svg>', [16, 16]),
+    "orbit": mk('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">' + HALO + '<ellipse cx="16" cy="16" rx="13" ry="6" fill="none" stroke="rgba(191,224,255,.6)" stroke-width="1.4" transform="rotate(-20 16 16)"/><circle cx="16" cy="16" r="4.2" fill="#4da3ff"/><circle cx="26.6" cy="11.2" r="2.2" fill="#bfe0ff"/><circle cx="16" cy="16" r="1.4" fill="#eaf1ff"/></svg>', [16, 16])
+  };
+  try {
+    fetch(API + "/api/prefs", { headers: { Authorization: "Bearer " + key } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) {
+        try {
+          var p = j && j.prefs;
+          if (!p) return;
+          // (a) fonte da UI — map igual ao do site (Ajustes → tipografia). O terminal em si
+          // continua monospace; muda body/header/bar.
+          var fontMap = { grotesk: "Space Grotesk", geist: "Geist", manrope: "Manrope", inter: "Inter" };
+          var fam = fontMap[(p.theme && p.theme.font) || "grotesk"] || "Space Grotesk";
+          var stack = '"' + fam + '", "Inter", ui-sans-serif, system-ui, sans-serif';
+          document.body.style.fontFamily = stack;
+          var hd = document.querySelector("header");
+          if (hd) hd.style.fontFamily = stack;
+          var hdb = document.querySelector("header b");
+          if (hdb) hdb.style.fontFamily = stack;
+          var bar = document.getElementById("bar");
+          if (bar) bar.style.fontFamily = stack;
+          // (b) cursor custom (preset data-uri ou arquivo /cursors/... com ?key=, pois CSS
+          // não manda header)
+          var c = p.cursor;
+          if (c && c.mode && c.mode !== "system") {
+            var scale = (typeof c.scale === "number" && c.scale > 0) ? Math.min(3, Math.max(0.5, c.scale)) : 1;
+            var size = Math.round(32 * scale);
+            var def = (c.mode === "preset" && PRESETS[c.preset]) ? PRESETS[c.preset].h : [16, 16];
+            var hx = (typeof c.hotspotX === "number" ? c.hotspotX : def[0]) * scale;
+            var hy = (typeof c.hotspotY === "number" ? c.hotspotY : def[1]) * scale;
+            var url = "";
+            if (c.mode === "file" && c.fileUrl) {
+              url = c.fileUrl + "?key=" + encodeURIComponent(key);
+            } else if (c.mode === "preset" && PRESETS[c.preset]) {
+              url = PRESETS[c.preset].uri(size);
+            }
+            if (url) {
+              var st = document.createElement("style");
+              st.textContent = 'html, button, a { cursor: url("' + url + '") ' + Math.round(hx) + " " + Math.round(hy) + ', auto !important; } input, textarea { cursor: text !important; }';
+              document.head.appendChild(st);
+            }
+          }
+        } catch (e) {}
+      })
+      .catch(function () {});
+  } catch (e) {}
+})();
+</script>
+</body>
+</html>
