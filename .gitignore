@@ -1,0 +1,9 @@
+node_modules/
+.next/
+out/
+*.log
+tsconfig.tsbuildinfo
+axion-cpp/axiond
+axion-cpp/deps/nlohmann/json.hpp
+axion-site/public/fonts/
+axion-site/public/term/xterm.js

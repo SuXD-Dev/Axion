@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Axion — átomo (3 elétrons, estilo AxionOS/React) -->
+  <defs>
+    <radialGradient id="core" cx="50%" cy="42%" r="65%">
+      <stop offset="0%" stop-color="#bfe0ff"/>
+      <stop offset="45%" stop-color="#4da3ff"/>
+      <stop offset="100%" stop-color="#1b6ef3"/>
+    </radialGradient>
+    <linearGradient id="ring1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#6db4ff"/><stop offset="100%" stop-color="#2f7bff"/>
+    </linearGradient>
+    <linearGradient id="ring2" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#8ec7ff"/><stop offset="100%" stop-color="#1e6ef2"/>
+    </linearGradient>
+    <linearGradient id="ring3" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#5ea8ff"/><stop offset="100%" stop-color="#2773f0"/>
+    </linearGradient>
+  </defs>
+  <g fill="none" stroke-width="3.4" stroke-linecap="round">
+    <ellipse cx="32" cy="32" rx="26" ry="11" stroke="url(#ring1)" transform="rotate(0 32 32)" opacity=".9"/>
+    <ellipse cx="32" cy="32" rx="26" ry="11" stroke="url(#ring2)" transform="rotate(60 32 32)" opacity=".9"/>
+    <ellipse cx="32" cy="32" rx="26" ry="11" stroke="url(#ring3)" transform="rotate(120 32 32)" opacity=".9"/>
+  </g>
+  <circle cx="32" cy="32" r="7.2" fill="url(#core)"/>
+  <circle cx="32" cy="29.4" r="2.1" fill="#e8f4ff" opacity=".85"/>
+  <!-- elétrons -->
+  <circle cx="58" cy="32" r="3" fill="#9ed0ff"/>
+  <circle cx="19" cy="9.5" r="3" fill="#bfe0ff"/>
+  <circle cx="19" cy="54.5" r="3" fill="#7fb8ff"/>
+</svg>
