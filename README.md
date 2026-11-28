@@ -3,7 +3,7 @@
 **Sua IA pessoal rodando no seu próprio celular.** Sem nuvem de terceiros, sem assinatura: um binário C++17 (`axiond`) com llama.cpp embutido que serve um site Next.js e uma API no mesmo origin — projetado e testado num Samsung Galaxy A57 5G via Termux.
 
 - **Versão atual: V1.0** (o pacote se chama `Axion-V1.zip`; o sufixo só sobe quando mudar algo de verdade)
-- TikTok: [SuXD@SM-A576B] tiktok.com/@a57_user.suxd · GitHub: Esse aqui! o SuXD-Dev!
+- TikTok: [[suxd@sm-a576b]](https://www.tiktok.com/@a57_user.suxd) · GitHub: [SuXD-Dev](https://github.com/SuXD-Dev)
 
 ---
 

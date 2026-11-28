@@ -165,7 +165,7 @@ cat << 'BANNER'
     / \  |  _ \| \/  |     Axion V1.0.0 — COLD.sh
    / _ \ | | | | |\/| |     backend C++17 · llama.cpp · tudo num binário
   / ___ \| |_| | |  | |     AxionAI v1.0 (pensa escrevendo e APAGA) · AxionCode CLI
- /_/   \_\____/|_|  |_|     por A57 User ~ [suxd@gentoo]
+ /_/   \_\____/|_|  |_|     por A57 User ~ [suxd@sm-a576b]
 BANNER
 
 # ------------------------------- stop -------------------------------------
