@@ -1,0 +1,11 @@
+{
+  "name": "axioncode",
+  "version": "0.1.0",
+  "description": "AxionCode CLI v0.1 — o par de programação universal (AxionAI v1.0). Base no Claude Code/Codex: AXION.md, slash-commands .md, plugins, API keys universais — e o thinking que APAGA e reescreve como gente.",
+  "main": "cli.js",
+  "bin": { "axioncode": "./cli.js" },
+  "scripts": { "start": "node cli.js" },
+  "keywords": ["axion", "cli", "coding", "agent", "termux"],
+  "license": "MIT",
+  "engines": { "node": ">=18" }
+}
