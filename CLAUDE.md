@@ -10,7 +10,9 @@
 ## 0. Contrato de comportamento (leia primeiro)
 
 1. **Termux/Android é produção, não limitação.** O Axion roda de verdade num Galaxy A57 5G
-   via Termux, sem root. "Na minha máquina funciona" não vale aqui: **se não roda no Termux do A57, não roda.**
+   via Termux, com **ephemeral root via DFRoot (DirtyFrag) — o root some no reboot**.
+   Pode usar root quando precisar, mas nunca dependa dele para estado persistente.
+   "Na minha máquina funciona" não vale aqui: **se não roda no Termux do A57, não roda.**
 2. **Este arquivo vence.** Em conflito com qualquer outra doc (README, comentários antigos,
    memória de treino), o que está aqui é a verdade do projeto.
 3. **Não invente.** Não tem certeza de um caminho, flag ou rota? Abra o arquivo e confira
@@ -65,7 +67,8 @@ Regras de estrutura:
 
 - Aparelho: **Samsung Galaxy A57 5G (SM-A576B)** — o handle `[suxd@sm-a576b]` é literalmente
   `user@device`, não é erro de formatação.
-- Termux, **sem root**, prefix em `/data/data/com.termux/files/usr`.
+- Termux, **ephemeral root via DFRoot (DirtyFrag), perde root no reboot**, prefix em
+  `/data/data/com.termux/files/usr`.
 - Home do projeto no aparelho: `~/Axion` (site compilado em `~/Axion/site`, prefs em
   `~/Axion/prefs.json`, providers em `~/Axion/providers.json`, wallpapers e cursores idem).
 - Rede local: o servidor atende na LAN (ex.: `http://192.168.1.234:3001` do notebook).
