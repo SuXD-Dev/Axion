@@ -83,7 +83,7 @@ Regras de estrutura:
 
 ```bash
 bash COLD.sh                  # setup completo: deps, llama.cpp, build, modelo GGUF, site, sobe
-bash COLD.sh --add-user nome  # cria usuário + senha
+bash COLD.sh --add-user nome # cria usuário + senha
 bash COLD.sh --run            # sobe o que já está instalado
 bash COLD.sh --stop           # para o axiond
 AXION_REBUILD_SITE=1 bash COLD.sh   # rebuild do site no aparelho
@@ -221,5 +221,6 @@ Se uma tarefa não estiver aqui nem no README, pergunte antes de assumir que é 
    confira, não recupere de memória.
 4. Itere: build → `--run` → health → teste no navegador.
 5. Terminou? Rode o checklist do item 10 antes de declarar vitória.
+6. Continuando trabalho de outra IA? Leia o `AI-HANDOFF.md` (o que mudou, o que NÃO foi verificado, pendências).
 
 *Bom trabalho. O Axion é um projeto sério rodando em hardware de bolso — trate-o como tal.*
