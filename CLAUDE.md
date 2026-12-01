@@ -83,7 +83,7 @@ Regras de estrutura:
 
 ```bash
 bash COLD.sh                  # setup completo: deps, llama.cpp, build, modelo GGUF, site, sobe
-bash COLD.sh --add-user nome # cria usuário + senha
+bash COLD.sh --add-user nome  # cria usuário + senha
 bash COLD.sh --run            # sobe o que já está instalado
 bash COLD.sh --stop           # para o axiond
 AXION_REBUILD_SITE=1 bash COLD.sh   # rebuild do site no aparelho
