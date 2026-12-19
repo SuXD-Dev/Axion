@@ -34,13 +34,15 @@
 
 ```bash
 # dentro do diretório extraído do Axion-V1.zip
-bash COLD.sh                 # setup completo: deps, llama.cpp, build, modelo, site, sobe tudo
-bash COLD.sh --add-user nome # cria seu acesso (usuário + senha)
-bash COLD.sh --run           # só sobe o que já está instalado
-bash COLD.sh --stop          # para o axiond
+bash start.sh                 # setup completo: deps, llama.cpp, build, modelo, site, sobe tudo
+bash start.sh --app           # APP ONLY: só API/SSE pro AxionApp, SEM web UI
+bash start.sh --add-user nome # cria seu acesso (usuário + senha)
+bash start.sh --run           # só sobe o que já está instalado
+bash start.sh --stop          # para o axiond
+bash install.sh               # só prepara a cozinha (deps + build) sem subir
 ```
 
-O COLD.sh:
+O start.sh (antes COLD.sh):
 
 1. confere dependências (clang++, sqlite, curl, node para o CLI);
 2. clona e compila o llama.cpp (pin em commit testado) e compila o `axiond`;
@@ -48,14 +50,14 @@ O COLD.sh:
 4. instala o site do `axion-site/out/` do pacote em `~/Axion/site`;
 5. sobe o axiond e mostra o mapa completo de chamadas da API.
 
-Depois é abrir `http://<ip-do-celular>:<porta>` (ex.: `192.168.1.234:3001`), criar o acesso com `bash COLD.sh --add-user seu-nome` e entrar.
+Depois é abrir `http://<ip-do-celular>:<porta>` (ex.: `192.168.1.234:3001`), criar o acesso com `bash start.sh --add-user seu-nome` e entrar.
 
-> Rebuild do site no aparelho (opcional): `AXION_REBUILD_SITE=1 bash COLD.sh`
+> Rebuild do site no aparelho (opcional): `AXION_REBUILD_SITE=1 bash start.sh`
 
 ## Estrutura
 
 ```
-COLD.sh                 # instalador/runner "faz tudo"
+start.sh                 # instalador/runner (antes COLD.sh) "faz tudo"
 axion-cpp/
   axiond.cpp            # o servidor inteiro (HTTP, SSE, PTY, gateway, stores)
   web/term.html         # página do terminal (/term)
@@ -91,4 +93,4 @@ Tudo roda **no seu aparelho**: memórias em SQLite local, sessões em JSON, chav
 ## Créditos
 
 - [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) · [xterm.js](https://xtermjs.org) (MIT) · [nlohmann/json](https://github.com/nlohmann/json) (MIT) · Next.js/React (MIT)
-- Fontes: Space Grotesk, Inter, Geist, Manrope (OFL), via `scripts/fetch_fonts.sh`; xterm.js baixado do CDN pelo COLD.sh
+- Fontes: Space Grotesk, Inter, Geist, Manrope (OFL), via `scripts/fetch_fonts.sh`; xterm.js baixado do CDN pelo start.sh
