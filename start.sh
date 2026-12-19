@@ -347,10 +347,24 @@ fi
   mkdir -p "$AXION_DIR/system" "$AXION_DIR/sessions" "$AXION_DIR/web"
   # prompts do pacote COPIAM SEMPRE: o axiond usa o .md de ~/Axion/system quando
   # existe — um axion_web.md VELHO (v0.10) derruba os comportamentos novos
-  # (busca 2.0, cards A2UI, Think...)
-  for f in axion_web.md axion_code.md; do
+  # (busca 2.0, cards A2UI, Think...). axion.md é o NÚCLEO de identidade (arquitetura
+  # OpenCode: núcleo curto + módulos por modo) — sem ele o fallback embutido assume.
+  for f in axion.md axion_web.md axion_code.md; do
     [ -f "$SRC_DIR/axion/system/$f" ] && cp "$SRC_DIR/axion/system/$f" "$AXION_DIR/system/$f" || true
   done
+  # skills (padrão SKILL.md à la OpenCode): o axiond lista ~/Axion/skills no prompt e
+  # carrega o corpo sob demanda via protocolo "SKILL: <id>" (disclosure progressivo)
+  mkdir -p "$AXION_DIR/skills"
+  if [ -d "$SRC_DIR/axion/skills" ]; then
+    for d in "$SRC_DIR"/axion/skills/*/; do
+      n=$(basename "$d")
+      [ -f "$d/SKILL.md" ] && mkdir -p "$AXION_DIR/skills/$n" && cp "$d/SKILL.md" "$AXION_DIR/skills/$n/SKILL.md" 2>/dev/null || true
+    done
+  fi
+  # exemplo de MCP (não sobrescreve config real): copia só se NÃO existir mcp.json
+  if [ ! -f "$AXION_DIR/mcp.json" ] && [ -f "$SRC_DIR/axion/mcp.example.json" ]; then
+    cp "$SRC_DIR/axion/mcp.example.json" "$AXION_DIR/mcp.example.json" 2>/dev/null || true
+  fi
   [ -f "$AXION_DIR/web/term.html" ] || cp "$SRC_DIR/axion-cpp/web/term.html" "$AXION_DIR/web/" 2>/dev/null || true
   # xterm pro /term
   mkdir -p "$AXION_DIR/site/term"

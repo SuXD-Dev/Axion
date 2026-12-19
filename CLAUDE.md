@@ -42,17 +42,51 @@ projetado e testado num Samsung Galaxy A57 5G via Termux. Versão atual: **V1.0*
 ## 2. Mapa do repositório
 
 ```
-COLD.sh                  # instalador/runner "faz tudo" — FONTE DA VERDADE de build/run
+start.sh                 # instalador/runner "faz tudo" — FONTE DA VERDADE de build/run
 axion-cpp/
   axiond.cpp             # O SERVIDOR INTEIRO (~240 KB): HTTP, SSE, PTY, gateway, stores
   web/term.html          # página do terminal (/term)
   deps/nlohmann/json.hpp # única dependência de header
 axion-site/              # site Next.js (fontes em app/, components/, lib/ + build pronto em out/)
 axion/
-  system/                # system prompts que o axiond carrega
+  system/                # system prompts que o axiond carrega (ver §2.5)
+  skills/                # skills SKILL.md (padrão OpenCode, disclosure progressivo)
+  mcp.example.json       # exemplo de servidores MCP (stdio) — copiado p/ ~/Axion se não houver config
 axion-code/              # AxionCode CLI (cli.js + package.json + README)
 scripts/                 # utilitários (fetch_fonts.sh etc.)
 ```
+
+### 2.5. Arquitetura de prompt, ferramentas e contexto (estilo OpenCode)
+
+O axiond monta o system prompt em CAMADAS (lição vinda do OpenCode, estudada no código real
+dele — `anomalyco/opencode`, pacote `core/src/session`):
+
+1. **`axion.md` = NÚCLEO de identidade** (curto, ~30 linhas): quem é o Axion, regra de
+   papéis (mensagem "user" é do usuário/harness — o modelo NUNCA escreve pelo usuário) e como
+   responder. Carregado em TODO turno; é o que impede o bug de "responder como se fosse o usuário".
+2. **Módulos por contexto**: `axion_web.md` (extras da interface web — A2UI, fontes da web)
+   e `axion_code.md` (ferramentas do modo Code). Bloco final de contexto do turno: quem fala,
+   onde roda, identidade/persona, memórias, fontes de busca.
+3. **Skills** (`~/Axion/skills/<id>/SKILL.md`, frontmatter `name`/`description`): a lista
+   (id+descrição) entra no prompt em `<available_skills>`; o CORPO só carrega quando o modelo
+   escreve `SKILL: <id>` (uma vez por conversa). Disclosure progressivo — igual à tool `skill`
+   do OpenCode.
+4. **MCP** (`~/Axion/mcp.json`, stdio, JSON-RPC por linhas, lazy-start): ferramentas listadas
+   em `<mcp_servers>` no modo Code; o modelo chama com `MCP: <servidor> <ferramenta> {json}` —
+   MESMA fila de aprovação do `RUN:` (é execução de código).
+5. **Mensagens do harness são TAGADAS**: saída de terminal dentro de `<terminal-output>`,
+   skill em `<skill_content>`, resumo em `<summary>` — e o núcleo explica que são entradas do
+   sistema, não fala do usuário. Prefixo `[SAÍDA DO TERMINAL` segue em primeiro para os filtros
+   do app/site continuarem funcionando.
+6. **Contexto**: o histórico que não cabe é cortado por FRONTeira DE MENSAGEM (`fit_history`)
+   com o system intacto — o corte antigo no `generate()` picava o prompt no meio do token e o
+   modelo perdia a identidade. Antes de cortar, `maybe_compact` tenta compactar (auto-compact
+   do OpenCode): resumo estruturado (Objetivo/Requisitos/Decisões/Estado/Próximos passos/
+   Arquivos/Contexto) das mensagens velhas + as 6 últimas verbatim, guardado como mensagem
+   `[RESUMO DA CONVERSA`.
+
+**Regra de ouro da seção**: qualquer prompt novo é curto, declara papel com clareza, e usa
+tag `<xml>` para input de máquina. Prompt gigante semântico-sopa é bug, não estilo.
 
 Regras de estrutura:
 

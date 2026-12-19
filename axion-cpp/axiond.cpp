@@ -901,8 +901,18 @@ struct Session {
     double created = 0, updated = 0;
     json messages = json::array();
     json pending = nullptr;         // aprovação de comando
+    int compact_at = -1;            // nº de mensagens quando compactou por último (-1 = nunca)
+    size_t budget_hint = size_t(1) << 30;   // orçamento de história do turno (chars; recalculado a cada chat)
     std::vector<std::string> last_cmds;
 };
+
+// mensagens de harness (não são fala do usuário) — filtradas na UI e na extração de memória
+static bool is_harness_msg(const std::string& content) {
+    return starts_with(content, "[SAÍDA DO TERMINAL") ||
+           starts_with(content, "[SKILL CARREGADO") ||
+           starts_with(content, "[RESUMO DA CONVERSA") ||
+           starts_with(content, "[RESULTADO DA BUSCA WEB");
+}
 
 class Sessions {
 public:
@@ -921,6 +931,7 @@ public:
                 s.created = j.value("created",0.0);
                 s.updated = j.value("updated",0.0);
                 s.messages = j.value("messages", json::array());
+                s.compact_at = j.value("compact_at", -1);
                 if (j.contains("pending") && !j["pending"].is_null()) s.pending = j["pending"];
                 if (j.contains("last_cmds")) for (auto& c : j["last_cmds"]) s.last_cmds.push_back(c.get<std::string>());
                 data_[s.id] = s;
@@ -976,7 +987,7 @@ private:
     void save_locked(Session& s) {
         json j{{"id", s.id}, {"title", s.title}, {"cwd", s.cwd}, {"mode", s.mode},
                {"created", s.created}, {"updated", s.updated}, {"messages", s.messages},
-               {"pending", s.pending}};
+               {"pending", s.pending}, {"compact_at", s.compact_at}};
         j["last_cmds"] = s.last_cmds;
         file_spit(dir_ + "/" + s.id + ".json", j.dump());
     }
@@ -1366,24 +1377,402 @@ static Sessions* SESS = nullptr;
 static Memories* MEM = nullptr;
 static TermHub TERM;
 
-// ------------------------------------------------------------------ system prompts (arquivos em ~/Axion/system)
-static std::string PROMPT_CHAT, PROMPT_CODE;
+// ------------------------------------------------------------------ system prompts (arquitetura OpenCode)
+// Núcleo curto de identidade (axion.md) + módulos por contexto (axion_web.md,
+// axion_code.md). A lição do OpenCode: prompt-base mínimo e nítido sobre PAPÉIS,
+// ferramentas descritas por modo, e blocos do harness marcados com tags — é isso
+// que impede o modelo de "responder como se fosse o usuário".
+static std::string PROMPT_CORE, PROMPT_CHAT, PROMPT_CODE;
 
 static void load_prompts() {
     std::string base = CFG.axion_dir + "/system";
+    std::string core = file_slurp(base + "/axion.md");
+    PROMPT_CORE = trim(core).empty()
+        ? "Você é o Axion, assistente de IA pessoal rodando no aparelho do usuário. "
+          "PT-BR direto e honesto. Você responde SEMPRE como assistente: nunca escreve "
+          "mensagens em nome do usuário."
+        : trim(core);
     std::string web = file_slurp(base + "/axion_web.md");
-    PROMPT_CHAT = trim(web).empty()
-        ? "Você é o Axion, assistente local. PT-BR, direto e honesto."
-        : trim(web);
-    // modo CODE = mesmo comportamento + protocolo RUN:
+    PROMPT_CHAT = trim(web).empty() ? PROMPT_CORE : PROMPT_CORE + "\n\n" + trim(web);
+    // modo CODE: núcleo + módulo de agente (ferramentas RUN:/SKILL:/MCP:)
     std::string code = file_slurp(base + "/axion_code.md");
-    PROMPT_CODE = trim(code).empty() ? PROMPT_CHAT + R"(
+    PROMPT_CODE = trim(code).empty()
+        ? PROMPT_CORE + R"(
 
-## Modo CODE — protocolo RUN:
-Para executar algo no terminal do usuário, escreva UMA linha começando exatamente com `RUN: ` e o comando:
-RUN: ls -la
-Regras: o comando fica na mesma linha; no máximo 2 por resposta; depois de escrever RUN: pare e espere (o usuário precisa aprovar); NÃO coloque RUN: dentro de bloco de código ```; prefira comandos de leitura; nunca repita o mesmo comando; se negaram, não insista.)"
-        : trim(code);
+## Modo CODE — ferramentas
+Terminal: para executar, escreva UMA linha `RUN: <comando>` (fora de bloco de código, no máximo 2 por resposta; depois pare — o usuário aprova). A saída real volta num bloco <terminal-output> (mensagem do HARNESS, não do usuário): interprete antes de pedir o próximo; nunca invente saída; nunca repita comando idêntico. Skills: a lista vem em <available_skills>; carregue com UMA linha `SKILL: <id>`.)"
+        : PROMPT_CORE + "\n\n" + trim(code);
+}
+
+// ------------------------------------------------------------------ skills (padrão SKILL.md do OpenCode)
+// ~/Axion/skills/<id>/SKILL.md com frontmatter (name, description) + corpo em MD.
+// Disclosure progressivo: no prompt entra SÓ id/nome/descrição; o corpo carrega
+// sob demanda quando o modelo escreve "SKILL: <id>" (equivalente em protocolo de
+// texto à tool "skill" do OpenCode).
+
+// definidos mais abaixo (util de texto) — o bloco de skills/MCP vem antes deles
+static std::string json_str(const json& j, const char* k, const std::string& dflt);
+static int json_int(const json& j, const char* k, int dflt);
+struct SkillInfo { std::string id, name, desc, body; };
+static std::vector<SkillInfo> SKILLS;
+static std::mutex SKILLS_M;
+
+static std::vector<std::string> list_subdirs(const std::string& d) {
+    std::vector<std::string> out;
+    DIR* dp = ::opendir(d.c_str());
+    if (!dp) return out;
+    while (auto* ent = ::readdir(dp)) {
+        std::string n = ent->d_name;
+        if (n == "." || n == "..") continue;
+        std::string full = d + "/" + n;
+        struct stat st{};
+        if (::stat(full.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) out.push_back(n);
+    }
+    ::closedir(dp);
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+static void load_skills() {
+    std::lock_guard<std::mutex> lk(SKILLS_M);
+    SKILLS.clear();
+    for (auto& id : list_subdirs(CFG.axion_dir + "/skills")) {
+        std::string raw = file_slurp(CFG.axion_dir + "/skills/" + id + "/SKILL.md");
+        if (trim(raw).empty()) continue;
+        SkillInfo sk;
+        sk.id = id;
+        // frontmatter: ---\nname: ...\ndescription: ...\n---
+        std::vector<std::string> lines = split(raw, '\n');
+        size_t i = 0;
+        if (!lines.empty() && trim(lines[0]) == "---") {
+            for (i = 1; i < lines.size(); i++) {
+                std::string l = trim(lines[i]);
+                if (l == "---") { i++; break; }
+                if (starts_with(l, "name:")) sk.name = trim(l.substr(5));
+                else if (starts_with(l, "description:")) sk.desc = trim(l.substr(12));
+            }
+        }
+        if (sk.name.empty()) sk.name = id;
+        for (; i < lines.size(); i++) {
+            sk.body += lines[i];
+            sk.body += "\n";
+        }
+        SKILLS.push_back(std::move(sk));
+    }
+}
+
+/** lista <available_skills> pro system prompt (id/nome/descrição — corpo NÃO entra) */
+static std::string skills_block() {
+    std::lock_guard<std::mutex> lk(SKILLS_M);
+    if (SKILLS.empty()) return "";
+    std::string out = "\n\n<available_skills>\nSkills: instruções especializadas para tarefas específicas. "
+                      "Quando a tarefa combinar com uma, carregue-a escrevendo UMA linha `SKILL: <id>` "
+                      "(carrega uma vez por conversa; o conteúdo chega como mensagem do harness):\n";
+    for (auto& sk : SKILLS)
+        out += "  <skill id=\"" + sk.id + "\">" + sk.name + " — " + sk.desc.substr(0, 300) + "</skill>\n";
+    out += "</available_skills>";
+    return out;
+}
+
+/** ids de "SKILL: x" na resposta (máx. 2, sem duplicar) */
+static std::vector<std::string> parse_skill_ids(const std::string& text) {
+    std::vector<std::string> out;
+    std::regex re(R"(^\s*SKILL:\s*([A-Za-z0-9_.\-]+)\s*$)", std::regex::multiline);
+    std::sregex_iterator it(text.begin(), text.end(), re), end;
+    for (; it != end && out.size() < 2; ++it) {
+        std::string id = it->str(1);
+        bool dup = false;
+        for (auto& o : out) if (o == id) dup = true;
+        if (!dup) out.push_back(id);
+    }
+    return out;
+}
+
+static bool skill_loaded(const json& messages, const std::string& id) {
+    std::string tag = "[SKILL CARREGADO: " + id + "]";
+    for (auto& m : messages)
+        if (m.value("role", "") == "user" && m.value("content", "").find(tag) != std::string::npos)
+            return true;
+    return false;
+}
+
+static std::string skill_message(const SkillInfo& sk) {
+    std::string out = "[SKILL CARREGADO: " + sk.id + "]\n";
+    out += "<skill_content name=\"" + sk.name + "\">\n" + trim(sk.body) + "\n</skill_content>\n";
+    out += "Instruções da skill acima: siga-as nesta resposta. Não repita nem cite o bloco.";
+    return out;
+}
+
+// ------------------------------------------------------------------ MCP (Model Context Protocol, stdio) v1
+// ~/Axion/mcp.json: {"servers":[{"name":"x","command":"npx","args":["-y","..."]}]}.
+// Processo sobe LAZY (primeiro uso), JSON-RPC 2.0 por linhas no stdin/stdout.
+// A ferramenta vira protocolo de texto: "MCP: <servidor> <ferramenta> {json}"
+// (mesma fila de aprovação do RUN: — é execução de código de terceiros).
+struct McpTool { std::string name, desc; json schema; };
+struct McpServer {
+    std::string name, command, err;
+    std::vector<std::string> args;
+    pid_t pid = -1;
+    int in_fd = -1, out_fd = -1;
+    bool started = false, failed = false;
+    std::vector<McpTool> tools;
+    int next_id = 1;
+    std::mutex m;
+};
+static std::deque<McpServer> MCPS;   // deque: elementos não mudam de lugar (mutex é imóvel)
+static std::mutex MCPS_M;
+static bool MCPS_CFG_LOADED = false;
+
+static void mcp_load_config() {
+    std::lock_guard<std::mutex> lk(MCPS_M);
+    if (MCPS_CFG_LOADED) return;
+    MCPS_CFG_LOADED = true;
+    std::string raw = file_slurp(CFG.axion_dir + "/mcp.json");
+    if (trim(raw).empty()) return;
+    json j = json::parse(raw, nullptr, false);
+    if (j.is_discarded()) return;
+    const json* arr = nullptr;
+    if (j.is_array()) arr = &j;
+    else if (j.contains("servers") && j["servers"].is_array()) arr = &j["servers"];
+    if (!arr) return;
+    for (auto& e : *arr) {
+        if (!e.is_object()) continue;
+        MCPS.emplace_back();
+        McpServer& srv = MCPS.back();
+        srv.name = json_str(e, "name", "");
+        srv.command = json_str(e, "command", "");
+        if (srv.name.empty() || srv.command.empty()) {
+            MCPS.pop_back();
+            continue;
+        }
+        if (e.contains("args") && e["args"].is_array())
+            for (auto& a : e["args"]) if (a.is_string()) srv.args.push_back(a.get<std::string>());
+    }
+}
+
+static void mcp_stop(McpServer& srv) {
+    if (srv.in_fd >= 0) ::close(srv.in_fd);
+    if (srv.out_fd >= 0) ::close(srv.out_fd);
+    srv.in_fd = srv.out_fd = -1;
+    if (srv.pid > 0) { ::kill(srv.pid, SIGKILL); int st; ::waitpid(srv.pid, &st, 0); }
+    srv.pid = -1;
+}
+
+static bool mcp_write_line(McpServer& srv, const std::string& line) {
+    std::string data = line + "\n";
+    const char* p = data.data();
+    size_t left = data.size();
+    while (left > 0) {
+        ssize_t n = ::write(srv.in_fd, p, left);
+        if (n <= 0) return false;
+        p += n; left -= (size_t)n;
+    }
+    return true;
+}
+
+/** lê UMA linha do stdout do servidor (deadline em segundos); "" = timeout/morte */
+static std::string mcp_read_line(McpServer& srv, int timeout_s) {
+    std::string acc;
+    auto deadline = Clock::now() + std::chrono::seconds(timeout_s);
+    char buf[16384];
+    while (Clock::now() < deadline) {
+        struct pollfd pfd{srv.out_fd, POLLIN, 0};
+        int pr = ::poll(&pfd, 1, 250);
+        if (pr < 0) return "";
+        if (pr == 0) {
+            if (srv.pid > 0 && ::kill(srv.pid, 0) != 0) return "";
+            continue;
+        }
+        ssize_t n = ::read(srv.out_fd, buf, sizeof buf);
+        if (n <= 0) return "";
+        acc.append(buf, (size_t)n);
+        size_t pos = acc.find('\n');
+        if (pos != std::string::npos) return acc.substr(0, pos);
+        if (acc.size() > 4u * 1024 * 1024) return "";
+    }
+    return "";
+}
+
+/** uma chamada JSON-RPC; ignora notifications do servidor; "" = falhou */
+static json mcp_rpc(McpServer& srv, const std::string& method, const json& params, int timeout_s = 40) {
+    std::lock_guard<std::mutex> lk(srv.m);
+    int id = srv.next_id++;
+    json req{{"jsonrpc", "2.0"}, {"id", id}, {"method", method}, {"params", params}};
+    if (!mcp_write_line(srv, req.dump())) return json();
+    for (int guard = 0; guard < 64; guard++) {
+        std::string line = mcp_read_line(srv, timeout_s);
+        if (line.empty()) return json();
+        json j = json::parse(line, nullptr, false);
+        if (j.is_discarded() || !j.is_object()) continue;
+        if (json_int(j, "id", -1) == id) return j;
+        // notification do servidor (logMessage etc.): descarta e segue lendo
+    }
+    return json();
+}
+
+// Início de servidor: MCPS_M protege SÓ a leitura de config; o estado de cada
+// servidor (fds, handshake, tools) é serializado por srv.m em chamadas curtas —
+// mcp_rpc trava srv.m durante a ida-e-volta toda, então duas threads não
+// intercalam JSON-RPC no mesmo processo.
+static bool mcp_start(McpServer& srv) {
+    {
+        std::lock_guard<std::mutex> lk(srv.m);
+        if (srv.started) return !srv.failed;
+        srv.started = true;
+    }
+    int in_p[2], out_p[2];
+    if (::pipe(in_p) != 0 || ::pipe(out_p) != 0) {
+        std::lock_guard<std::mutex> lk(srv.m);
+        srv.failed = true; srv.err = "pipe falhou";
+        return false;
+    }
+    pid_t pid = ::fork();
+    if (pid == 0) {
+        ::close(in_p[1]); ::close(out_p[0]);
+        ::dup2(in_p[0], STDIN_FILENO);
+        ::dup2(out_p[1], STDOUT_FILENO);
+        ::close(in_p[0]); ::close(out_p[1]);
+        ::setenv("TERM", "dumb", 1);
+        std::vector<char*> argv;
+        argv.push_back((char*)srv.command.c_str());
+        for (auto& a : srv.args) argv.push_back((char*)a.c_str());
+        argv.push_back(nullptr);
+        ::execvp(srv.command.c_str(), argv.data());
+        ::_exit(127);
+    }
+    ::close(in_p[0]); ::close(out_p[1]);
+    srv.pid = pid;
+    srv.in_fd = in_p[1];
+    srv.out_fd = out_p[0];
+    json init = mcp_rpc(srv, "initialize",
+        {{"protocolVersion", "2025-06-18"},
+         {"capabilities", json::object()},
+         {"clientInfo", {{"name", "axiond"}, {"version", VERSION}}}}, 25);
+    if (init.is_null() || !init.contains("result")) {
+        mcp_stop(srv);
+        std::lock_guard<std::mutex> lk(srv.m);
+        srv.failed = true; srv.err = "initialize sem resposta";
+        return false;
+    }
+    if (!mcp_write_line(srv, json{{"jsonrpc", "2.0"}, {"method", "notifications/initialized"}}.dump())) {
+        mcp_stop(srv);
+        std::lock_guard<std::mutex> lk(srv.m);
+        srv.failed = true; srv.err = "processo morreu no handshake";
+        return false;
+    }
+    json tools = mcp_rpc(srv, "tools/list", json::object(), 30);
+    std::vector<McpTool> listed;
+    if (tools.contains("result") && tools["result"].is_object() &&
+        tools["result"].contains("tools") && tools["result"]["tools"].is_array()) {
+        for (auto& t : tools["result"]["tools"]) {
+            if (!t.is_object()) continue;
+            McpTool mt;
+            mt.name = json_str(t, "name", "");
+            if (mt.name.empty()) continue;
+            mt.desc = json_str(t, "description", "");
+            if (t.contains("inputSchema") && t["inputSchema"].is_object()) mt.schema = t["inputSchema"];
+            listed.push_back(std::move(mt));
+        }
+    }
+    if (listed.empty()) {
+        mcp_stop(srv);
+        std::lock_guard<std::mutex> lk(srv.m);
+        srv.failed = true; srv.err = "nenhuma ferramenta listada";
+        return false;
+    }
+    std::lock_guard<std::mutex> lk(srv.m);
+    srv.tools = std::move(listed);
+    return true;
+}
+
+/** executa tools/call e devolve resultado no formato de resultado de comando (UI-friendly) */
+static json mcp_call(const std::string& server, const std::string& tool, const json& args) {
+    mcp_load_config();
+    McpServer* srv = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(MCPS_M);
+        for (auto& s : MCPS) if (s.name == server) srv = &s;
+    }
+    if (!srv) return json{{"cmd", "MCP: " + server + " " + tool}, {"blocked", true},
+                          {"why", "servidor MCP não existe no mcp.json"}, {"code", nullptr}, {"out", ""}, {"err", ""}};
+    if (!mcp_start(*srv))
+        return json{{"cmd", "MCP: " + server + " " + tool}, {"blocked", true},
+                    {"why", "servidor MCP indisponível (" + srv->err + ")"}, {"code", nullptr}, {"out", ""}, {"err", ""}};
+    json params{{"name", tool}, {"arguments", args.is_object() ? args : json::object()}};
+    json r = mcp_rpc(*srv, "tools/call", params, 90);
+    if (r.is_null() || !r.contains("result")) {
+        std::string msg = r.contains("error") ? json_str(r["error"], "message", "") : "sem resposta";
+        return json{{"cmd", "MCP: " + server + " " + tool}, {"blocked", true},
+                    {"why", msg}, {"code", nullptr}, {"out", ""}, {"err", ""}};
+    }
+    std::string text;
+    if (r["result"].contains("content") && r["result"]["content"].is_array())
+        for (auto& c : r["result"]["content"])
+            if (c.is_object() && c.contains("text") && c["text"].is_string())
+                text += c["text"].get<std::string>() + "\n";
+    if (text.empty()) text = "(sem saída da ferramenta)";
+    if (text.size() > 6000) text = text.substr(0, 6000) + "\n[...truncada]";
+    return json{{"cmd", "MCP: " + server + " " + tool}, {"blocked", false},
+                {"code", r["result"].value("isError", false) ? 1 : 0}, {"out", text}, {"err", ""}};
+}
+
+/** bloco <mcp_servers> pro system prompt (só modo code — sobe processos lazy) */
+static std::string mcp_block() {
+    mcp_load_config();
+    std::vector<std::string> names;
+    {
+        std::lock_guard<std::mutex> lk(MCPS_M);
+        if (MCPS.empty()) return "";
+        for (auto& s : MCPS) names.push_back(s.name);
+    }
+    std::string out = "\n\n<mcp_servers>\nServidores MCP conectados (ferramentas externas). "
+                      "Chame escrevendo UMA linha `MCP: <servidor> <ferramenta> {args json}` "
+                      "(máx. 2 por resposta; precisa de aprovação, como o RUN:):\n";
+    for (auto& name : names) {
+        McpServer* srv = nullptr;
+        {
+            std::lock_guard<std::mutex> lk(MCPS_M);
+            for (auto& s : MCPS) if (s.name == name) srv = &s;
+        }
+        if (!srv) continue;
+        if (!mcp_start(*srv)) {
+            out += "  <server name=\"" + srv->name + "\" state=\"indisponível (" + srv->err + ")\"/>\n";
+            continue;
+        }
+        std::vector<McpTool> tools_copy;
+        {
+            std::lock_guard<std::mutex> lk(srv->m);
+            tools_copy = srv->tools;
+        }
+        out += "  <server name=\"" + srv->name + "\">\n";
+        for (auto& t : tools_copy) {
+            std::string args_hint = t.schema.is_null() ? "{}" : t.schema.dump();
+            if (args_hint.size() > 1500) args_hint = args_hint.substr(0, 1500) + "...";
+            std::string desc = t.desc;
+            if (desc.size() > 400) desc = desc.substr(0, 400) + "...";
+            out += "    <tool name=\"" + t.name + "\">" + desc + " | args: " + args_hint + "</tool>\n";
+        }
+        out += "  </server>\n";
+    }
+    out += "</mcp_servers>";
+    return out;
+}
+
+/** chamadas "MCP: srv tool {json}" na resposta (máx. 2) */
+static std::vector<json> parse_mcp_calls(const std::string& text) {
+    std::vector<json> out;
+    std::regex re(R"(^\s*MCP:\s*([A-Za-z0-9_.\-]+)\s+([A-Za-z0-9_.\-]+)\s*(\{.*)?\s*$)", std::regex::multiline);
+    std::sregex_iterator it(text.begin(), text.end(), re), end;
+    for (; it != end && out.size() < 2; ++it) {
+        std::string srv = it->str(1), tool = it->str(2), args_raw = it->str(3);
+        bool dup = false;
+        for (auto& o : out)
+            if (json_str(o, "server", "") == srv && json_str(o, "tool", "") == tool &&
+                json_str(o, "args", "") == trim(args_raw)) dup = true;
+        if (dup) continue;
+        out.push_back(json{{"server", srv}, {"tool", tool}, {"args", trim(args_raw)}});
+    }
+    return out;
 }
 
 // ------------------------------------------------------------------ agente (loop RUN: + memórias + busca)
@@ -1507,9 +1896,12 @@ static json run_command(const std::string& cmd, const std::string& cwd, std::str
 
 static std::string tool_message(const std::vector<json>& results, const std::string& cwd) {
     // a saída REAL é a única verdade sobre o terminal — e o modelo precisa saber
-    // onde ela aconteceu (o cwd evita o modelo confundir com um Linux de desktop)
+    // onde ela aconteceu (o cwd evita o modelo confundir com um Linux de desktop).
+    // O bloco vai dentro de <terminal-output> (mensagem do HARNESS, não do usuário
+    // — arquétipo do OpenCode: o modelo distingue input de sistema de fala humana).
     std::string s = "[SAÍDA DO TERMINAL — rodou em " + (cwd.empty() ? std::string(getenv("HOME")) : cwd) + "]\n";
     s += "ESTA saída é o único fato sobre o terminal. NÃO invente arquivos, donos, datas ou permissões que não estejam aqui.\n";
+    s += "<terminal-output>\n";
     for (auto& r : results) {
         s += "$ " + r.value("cmd","") + "\n";
         if (r.value("blocked", false)) {
@@ -1522,7 +1914,8 @@ static std::string tool_message(const std::vector<json>& results, const std::str
             if (!trim(o).size() && !trim(e).size()) s += "(sem saída)\n";
         }
     }
-    s += "[FIM DA SAÍDA] Interprete e continue. Não invente saída.";
+    s += "</terminal-output>\n";
+    s += "[FIM DA SAÍDA] Mensagem do HARNESS (não do usuário). Interprete e continue. Não invente saída.";
     return s;
 }
 
@@ -4135,6 +4528,103 @@ static bool gateway_turn(HttpHelper& hp, const Provider& pv, const ProvModel& pm
     return ok;
 }
 
+// ------------------------------------------------------------------ orçamento de contexto + compactação (estilo OpenCode)
+// História que não cabe é cortada por FRONTEIRA DE MENSAGEM do lado mais velho,
+// com o system prompt intacto (o corte antigo no generate() picava o prompt no
+// meio do token — o modelo perdia a identidade inteira e "virava o usuário").
+// Antes de cortar, tenta compactar: resumo estruturado das mensagens velhas +
+// tail recente verbatim — o mesmo contrato do auto-compact do OpenCode.
+
+static void fit_history(json& msgs, size_t budget_chars) {
+    if (msgs.size() <= 2) return;                 // system + 1: nada a cortar
+    size_t used = 0, first = msgs.size();
+    for (size_t i = msgs.size(); i-- > 1;) {
+        size_t sz = msgs[i].value("content", "").size() + 16;
+        if (used + sz > budget_chars) break;      // cabe só de i+1 em diante
+        used += sz;
+        first = i;
+    }
+    if (first >= msgs.size()) first = msgs.size() - 1;   // a ÚLTIMA mensagem fica sempre
+    if (first > 1) msgs.erase(msgs.begin() + 1, msgs.begin() + (long)first);
+}
+
+static const char* COMPACT_FMT =
+    "Use ESTE formato (omita seções não aplicáveis; bullets curtos de uma linha):\n"
+    "## Objetivo\n- [uma ou duas frases sobre o que o usuário quer]\n"
+    "## Requisitos\n- [restrições e preferências ditas pelo usuário, ou (nenhum)]\n"
+    "## Decisões\n- [decisões tomadas e por quê, ou (nenhum)]\n"
+    "## Estado do trabalho\n### Concluído\n- [metas prontas, ou (nenhum)]\n"
+    "### Em andamento\n- [o que está sendo feito agora, ou (nenhum)]\n"
+    "### Bloqueado\n- [o que trava e por quê, ou (nenhum)]\n"
+    "## Próximos passos\n1. [lista ordenada das próximas ações, ou (nenhum)]\n"
+    "## Arquivos relevantes\n- `caminho`: [por que importa] (máx. 15)\n"
+    "## Contexto importante\n- [fatos que outro agente precisa e não descobre sozinho]\n\n"
+    "Regras: preserve caminhos, comandos, erros e URLs EXATOS; não inclua preâmbulo "
+    "nem explicação; não continue a tarefa; devolva SOMENTE o resumo.";
+
+/** Uma tentativa de compactar s->messages: resumo estruturado das velhas + tail verbatim.
+ *  Retorna true se compactou (história já substituída). Falhou → false (o fit_history corta depois). */
+static bool maybe_compact(HttpHelper* hp, Session* s, bool use_provider,
+                         const Provider& pv, const ProvModel& pm, size_t budget_chars) {
+    size_t hist_chars = 0;
+    for (auto& m : s->messages) hist_chars += m.value("content", "").size() + 16;
+    if (hist_chars <= budget_chars) return false;
+    int n = (int)s->messages.size();
+    if (n < 12 || n - s->compact_at < 8) return false;   // pouca coisa nova desde a última
+    const size_t keep = 6;                                // tail verbatim (OpenCode: "keep")
+    if ((size_t)n <= keep + 2) return false;
+
+    std::string transcript;
+    for (int i = 0; i + (int)keep < n; i++) {
+        auto& m = s->messages[i];
+        if (!m.is_object()) continue;
+        std::string role = m.value("role", "user") == "assistant" ? "ASSISTENTE" : "USUÁRIO";
+        std::string c = m.value("content", "");
+        size_t lim = is_harness_msg(c) ? 600 : 2200;       // saída de terminal: só o essencial
+        if (c.size() > lim) c = c.substr(0, lim) + " [...cortado]";
+        transcript += role + ": " + c + "\n\n";
+    }
+
+    std::string sys = "Você resume conversas entre um usuário e o assistente dele (o Axion) "
+                      "para que outro agente continue o trabalho depois da compactação de contexto. "
+                      "Resuma só o que o usuário e o assistente disseram e fizeram.";
+    json req = json::array({json{{"role", "system"}, {"content", sys}},
+                             json{{"role", "user"},
+                                  {"content", "CONVERSA (mais antiga primeiro):\n\n" + transcript +
+                                   "\n\n" + COMPACT_FMT}}});
+    GenParams cp;
+    cp.temp = 0.2f;
+    cp.max_tokens = 800;
+    std::string out;
+    if (use_provider) {
+        StreamCtx c2;
+        c2.think = false;
+        c2.alive = [] { return true; };
+        gw_chat(pv, pm, sys, req, cp, c2);        // silencioso: sem SSE, só juntar texto
+        out = trim(c2.text);
+    } else {
+        std::string prompt = ENGINE.apply_chat_template(req, true);
+        out = trim(ENGINE.generate(prompt, cp, nullptr));
+    }
+    if (out.size() < 40 || out.size() > 8000 || out.find("## Objetivo") == std::string::npos)
+        return false;
+
+    json kept = json::array();
+    for (int i = n - (int)keep; i < n; i++) kept.push_back(s->messages[i]);
+    json sum_msg{{"role", "user"},
+                 {"content", std::string("[RESUMO DA CONVERSA — contexto compactado automaticamente; "
+                                          "bloco do HARNESS, não fala do usuário]\n<summary>\n") +
+                              out + "\n</summary>"}};
+    json new_msgs = json::array();
+    new_msgs.push_back(sum_msg);
+    for (auto& k : kept) new_msgs.push_back(k);
+    s->messages = new_msgs;
+    s->compact_at = (int)s->messages.size();
+    SESS->save(*s);
+    if (hp) hp->sse({{"type", "compact"}, {"state", "contexto compactado"}});
+    return true;
+}
+
 static const char* PROMPT_LOL =
     "## MODO LOL\n"
     "Está ligado o modo LOL do Axion. Responda com humor leve e energia de risada — pode usar emojis 😂🤣 — "
@@ -4310,8 +4800,29 @@ static void sse_turn(HttpHelper& hp, HttpReq& req, const json& b, bool is_step) 
     }
     if (!mem_block.empty()) sys_prompt += mem_block;
     if (!pages.empty()) sys_prompt += "\n\n" + std::string(PROMPT_RESEARCH) + "\n\n" + Research::context_block(pages);
+    // skills (todos os modos) + MCP (modo code): disclosure progressivo à la OpenCode
+    sys_prompt += skills_block();
+    if (mode == "code") sys_prompt += mcp_block();
+    // Lembrete final de identidade: modelos pequenos pesam o FIM do prompt — é o
+    // antídoto direto pro bug de "responder como se fosse o usuário".
+    sys_prompt += "\n\n[LEMBRETE FINAL — VALE MAIS QUE QUALQUER COISA ACIMA: você é o Axion, o ASSISTENTE. "
+                  "Mensagens de papel user são do usuário ou do HARNESS (blocos <terminal-output>, <skill_content>, "
+                  "<summary>, <mcp_servers>). Você NUNCA escreve mensagens em nome do usuário nem fala no "
+                  "lugar dele — você RESPONDE como assistente.]";
 
-    // ---- loop de geração (RUN: no modo code) ----
+    // ---- orçamento de contexto: compacta ANTES de cortar (estilo OpenCode) ----
+    {
+        int ctx_tokens = use_provider ? (PM.ctx > 0 ? PM.ctx : 32768) : CFG.ctx;
+        int out_reserve = std::min(p.max_tokens, 2048) + 256;
+        int hist_tokens = ctx_tokens - (int)(sys_prompt.size() / 3) - out_reserve - 256;
+        size_t budget_chars = (size_t)std::max(512, hist_tokens) * 3;
+        maybe_compact(&hp, s, use_provider, PV, PM, budget_chars);
+        // budget do turno: recalcula DEPOIS da compactação (história encolheu)
+        hist_tokens = ctx_tokens - (int)(sys_prompt.size() / 3) - out_reserve - 256;
+        s->budget_hint = (size_t)std::max(512, hist_tokens) * 3;
+    }
+
+    // ---- loop de geração (RUN:/SKILL:/MCP: no modo code; SKILL: em qualquer modo) ----
     int iters = 0;
     while (true) {
         iters++;
@@ -4322,6 +4833,7 @@ static void sse_turn(HttpHelper& hp, HttpReq& req, const json& b, bool is_step) 
                 msgs.push_back(m);
         if (msgs.size() > (size_t)(CFG.max_hist + 1))
             msgs.erase(msgs.begin() + 1, msgs.end() - CFG.max_hist);
+        fit_history(msgs, s->budget_hint);   // corte por fronteira de mensagem — system intacto
 
         std::string text, reason;
         bool alive;
@@ -4373,18 +4885,55 @@ static void sse_turn(HttpHelper& hp, HttpReq& req, const json& b, bool is_step) 
         s->messages.push_back(am);
 
         if (iters >= 6) break;
+        // ---- SKILL: disclosure progressivo (qualquer modo — carrega a skill e replaneja) ----
+        bool loaded_any = false;
+        for (auto& id : parse_skill_ids(text)) {
+            if (skill_loaded(s->messages, id)) continue;
+            const SkillInfo* found = nullptr;
+            {
+                std::lock_guard<std::mutex> lk(SKILLS_M);
+                for (auto& sk : SKILLS) if (sk.id == id) found = &sk;
+            }
+            if (!found) continue;
+            s->messages.push_back(json{{"role", "user"}, {"content", skill_message(*found)}});
+            loaded_any = true;
+        }
+        if (loaded_any) { SESS->save(*s); continue; }
         if (mode != "code") break;
+        // ---- RUN: + MCP: (modo code; mesmo fluxo de aprovação) ----
         auto cmds = parse_run_cmds(text);
+        auto mcalls = parse_mcp_calls(text);
         std::vector<std::string> fresh;
         for (auto& c : cmds)
             if (std::find(s->last_cmds.begin(), s->last_cmds.end(), c) == s->last_cmds.end())
                 fresh.push_back(c);
+        for (auto& mc : mcalls) {
+            std::string disp = "MCP: " + json_str(mc, "server", "") + " " + json_str(mc, "tool", "");
+            std::string a = trim(json_str(mc, "args", ""));
+            if (!a.empty()) disp += " " + a;
+            if (std::find(s->last_cmds.begin(), s->last_cmds.end(), disp) == s->last_cmds.end())
+                fresh.push_back(disp);
+        }
         if (fresh.empty()) break;
         s->last_cmds = fresh;
         if (auto_approve) {
             std::vector<json> results;
             for (auto& c : fresh) {
+                if (starts_with(c, "MCP: ")) continue;    // MCP roda pelo array mcalls abaixo
                 json r = run_command(c, s->cwd, &s->cwd);
+                r["type"] = "cmd";                          // evento tipado: UI mostra o bloco de comando
+                results.push_back(r);
+                hp.sse(r);
+            }
+            for (auto& mc : mcalls) {
+                std::string disp = "MCP: " + json_str(mc, "server", "") + " " + json_str(mc, "tool", "");
+                std::string a = trim(json_str(mc, "args", ""));
+                if (!a.empty()) disp += " " + a;
+                if (std::find(fresh.begin(), fresh.end(), disp) == fresh.end()) continue;
+                json args = json::parse(json_str(mc, "args", ""), nullptr, false);
+                if (args.is_discarded()) args = json::object();
+                json r = mcp_call(json_str(mc, "server", ""), json_str(mc, "tool", ""), args);
+                r["type"] = "cmd";
                 results.push_back(r);
                 hp.sse(r);
             }
@@ -4392,7 +4941,10 @@ static void sse_turn(HttpHelper& hp, HttpReq& req, const json& b, bool is_step) 
             SESS->save(*s);
             continue;
         }
-        s->pending = json{{"id", gen_id(10)}, {"commands", fresh}};
+        // aprovação: commands = strings legíveis; mcp = detalhes das chamadas
+        json pend{{"id", gen_id(10)}, {"commands", fresh}};
+        if (!mcalls.empty()) pend["mcp"] = mcalls;
+        s->pending = pend;
         SESS->save(*s);
         hp.sse({{"type", "approval"}, {"id", s->pending.value("id", "")}, {"commands", fresh}});
         break;
@@ -4401,7 +4953,7 @@ static void sse_turn(HttpHelper& hp, HttpReq& req, const json& b, bool is_step) 
     if (!is_step && !s->messages.empty()) {
         std::string last_user;
         for (auto it = s->messages.rbegin(); it != s->messages.rend(); ++it)
-            if (it->value("role", "") == "user" && it->value("content", "").substr(0, 12) != "[SAÍDA DO TER") {
+            if (it->value("role", "") == "user" && !is_harness_msg(it->value("content", ""))) {
                 last_user = it->value("content", "");
                 break;
             }
@@ -4505,6 +5057,7 @@ static void handle_conn(int sock) {
                      {"ctx", CFG.ctx},
                      {"busy", false},
                      {"memories", MEM && MEM->ok()},
+                     {"skills", (int)[]{ std::lock_guard<std::mutex> lk(SKILLS_M); return (int)SKILLS.size(); }()},
                      {"auth", AUTH->active()},
                      {"providers", PROVS ? (long)PROVS->count() : 0L},
                      {"ports", CFG.ports},
@@ -4715,10 +5268,22 @@ static void handle_conn(int sock) {
                 std::vector<json> results;
                 if (approved) {
                     for (auto& c : p["commands"]) {
-                        json r = run_command(c.get<std::string>(), s->cwd, &s->cwd);
+                        std::string cmd = c.get<std::string>();
+                        if (starts_with(cmd, "MCP: ")) continue;   // MCP executa pelo array "mcp"
+                        json r = run_command(cmd, s->cwd, &s->cwd);
+                        r["type"] = "cmd";
                         results.push_back(r);
                         hp.sse(r);
                     }
+                    if (p.contains("mcp") && p["mcp"].is_array())
+                        for (auto& mc : p["mcp"]) {
+                            json args = json::parse(json_str(mc, "args", ""), nullptr, false);
+                            if (args.is_discarded()) args = json::object();
+                            json r = mcp_call(json_str(mc, "server", ""), json_str(mc, "tool", ""), args);
+                            r["type"] = "cmd";
+                            results.push_back(r);
+                            hp.sse(r);
+                        }
                 } else {
                     for (auto& c : p["commands"])
                         results.push_back(json{{"cmd", c}, {"blocked", true},
@@ -5152,6 +5717,7 @@ int main(int argc, char** argv) {
     CURS = new CursorStore();
     CURS->init(CFG.axion_dir + "/cursors");
     load_prompts();
+    load_skills();            // ~/Axion/skills/*/SKILL.md (mcp.json é lazy, no primeiro turno code)
 
     // dispositivo real (Android via getprop; senão uname) — vai pro system prompt
     {

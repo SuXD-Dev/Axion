@@ -66,9 +66,27 @@ axion-site/             # site Next.js (fontes) + out/ (build pronto)
   app/                  # / (chat) e /welcome (público)
   components/           # chat, settings, UI de vidro
   lib/                  # tema, vidro, sync (cloud prefs), API client, chat
-axion/system/           # system prompts que o axiond carrega
+axion/system/           # system prompts em camadas: axion.md (núcleo) + axion_web.md + axion_code.md
+axion/skills/           # skills SKILL.md (padrão OpenCode) — carregam via protocolo "SKILL: <id>"
+axion/mcp.example.json  # exemplo de servidores MCP stdio (~/Axion/mcp.json é a config real)
 axion-code/             # AxionCode CLI (universal)
 ```
+
+## Modo Code — agente de verdade (v1.1, arquitetura inspirada no OpenCode)
+
+O modo Work/Code é um agente com ferramentas por protocolo de texto, prompt em camadas
+(núcleo de identidade + módulo por modo) e blocos do harness taguados (`<terminal-output>`,
+`<skill_content>`, `<summary>`):
+
+- **`RUN: <cmd>`** — terminal real do Termux, com bloqueio de comandos perigosos e
+  aprovação no app/site antes de executar (ou auto-aprovar nas configs).
+- **`SKILL: <id>`** — skills em `~/Axion/skills/<id>/SKILL.md` (frontmatter
+  `name`/`description`); a lista entra no prompt e o corpo carrega sob demanda.
+- **`MCP: <servidor> <ferramenta> {json}`** — servidores MCP stdio configurados em
+  `~/Axion/mcp.json` (JSON-RPC por linhas, processo lazy); mesma aprovação do RUN:.
+- **Contexto**: quando a conversa se aproxima da janela, o axiond compacta sozinho —
+  resumo estruturado das mensagens antigas + as 6 últimas intactas — e só corta por
+  fronteira de mensagem se a compactação falhar (nunca mais pica o system prompt).
 
 ## Mapa da API (todas respondem no mesmo origin/porta)
 

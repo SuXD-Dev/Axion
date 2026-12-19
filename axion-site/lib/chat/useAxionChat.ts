@@ -15,6 +15,21 @@ import { api, sse, clearToken, getToken, setToken, type Sess } from "@/lib/api";
 import { loadPersona, personaNames } from "@/lib/persona";
 import { pullCloud, queueCloudPush } from "@/lib/sync/cloud";
 
+/**
+ * Mensagem de papel user injetada pelo HARNESS (máquina) — não é fala do usuário.
+ * Prefixos do axiond (v1.1): saída de terminal, skill carregada, resumo de
+ * compactação e busca web de sessões legadas. ATENÇÃO: o prefixo do terminal NÃO
+ * tem ']' depois de "TERMINAL" — o daemon grava "[SAÍDA DO TERMINAL — rodou em …".
+ */
+export function isHarness(content: string): boolean {
+  return (
+    content.startsWith("[SAÍDA DO TERMINAL") ||
+    content.startsWith("[SKILL CARREGADO") ||
+    content.startsWith("[RESUMO DA CONVERSA") ||
+    content.startsWith("[RESULTADO DA BUSCA WEB")
+  );
+}
+
 export interface Source {
   title: string;
   url: string;
@@ -280,8 +295,11 @@ export function useAxionChat() {
         setSid(s.id);
         setCwd(s.cwd);
         setMode((s.mode as ChatMode) || "chat");
-        setGreet(!(s.messages && s.messages.some((m) => m.role === "user")));
-        setMsgs(s.messages?.filter((m) => !(m.role === "user" && m.content.startsWith("[SAÍDA DO TERMINAL]"))) || []);
+        setGreet(!(s.messages && s.messages.some((m) => m.role === "user" && !isHarness(m.content))));
+        // mensagens do HARNESS não viram bolha: saída de terminal (o axiond grava
+        // "[SAÍDA DO TERMINAL — rodou em …" — SEM o ']' que o filtro antigo exigia
+        // e nunca casava), skill carregada, resumo de compactação e busca web legada.
+        setMsgs(s.messages?.filter((m) => !(m.role === "user" && isHarness(m.content))) || []);
         if (s.pending?.commands) setPending(s.pending);
         afterPaint(() => scrollDown(true));
       } catch (e) {

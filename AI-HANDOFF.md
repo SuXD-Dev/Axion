@@ -4,7 +4,59 @@
 > **Leia `CLAUDE.md` primeiro — ele vence este arquivo em qualquer conflito.** Este aqui só registra
 > o que foi feito, o que NÃO foi verificado e o que sobrou.
 
-## 1. Estado desta entrega (v1.0, sem bump de versão)
+## 0. Entrega da sessão de 19/dez (v1.1): modo Code consertado + arquitetura OpenCode no axiond
+
+Contexto do pedido do dono: *"o modo Work/Code responde mensagens como se fosse o próprio
+usuário — conserta e baseia no OpenCode de verdade (system prompt, MCPs, Skills, como eles
+compactam o contexto)"*. Diagnóstico com causa de raiz dupla:
+
+1. **Bug literal de filtro**: o axiond grava a saída de terminal como mensagem user começando
+   com `[SAÍDA DO TERMINAL — rodou em …]`, mas app E site filtravam `startsWith("[SAÍDA DO TERMINAL]")`
+   (com `]`) — nunca casava. Resultado: o dump do terminal aparecia **como bolha do usuário**
+   ("uma mensagem como se fosse eu, MAS NÃO É"). Corrigido nos dois clientes (filtro sem o `]`
+   + prefixos novos).
+2. **Inversão de papel no modelo local**: quando o contexto estourava, o `generate()` cortava
+   tokens do INÍCIO do prompt — picava o system prompt no meio, o modelo perdia a identidade e
+   "respondia como o usuário" (o caso do "opa" na Axion Local). Corrigido com `fit_history`
+   (corte por fronteira de mensagem) + `maybe_compact`.
+
+### O que mudou
+
+| Arquivo | O quê |
+| --- | --- |
+| `axion/system/axion.md` (NOVO) | Núcleo de identidade (~30 linhas) com regra de papéis inegociável — base de TODO prompt, à la OpenCode `system.txt`. |
+| `axion/system/axion_code.md` | Reescrito: módulo do modo Code (ferramentas RUN:/SKILL:/MCP:, regras de código, Termux) sem identidade duplicada. |
+| `axion/system/axion_web.md` | Agora só os extras da interface web (A2UI, fontes, raciocínio) — identidade e protocolo RUN: saíram pra onde pertencem. |
+| `axion-cpp/axiond.cpp` | `load_prompts` em camadas (core+modo); `tool_message` com `<terminal-output>` (prefixo compatível); `fit_history` + `maybe_compact` (auto-compact OpenCode: resumo estruturado + 6 últimas verbatim, `[RESUMO DA CONVERSA`); Skills (`SKILL:` protocolo, `<available_skills>`); MCP stdio (`mcp.json`, lazy, `MCP:` protocolo, mesma aprovação do RUN:); evento `cmd` agora tipado (`"type":"cmd"` — liga a UI de blocos de comando do app); `is_harness_msg()` compartilhado; health expõe `skills`; Session ganhou `compact_at` (persistido) e `budget_hint` (volátil). |
+| `axion/skills/web-dev/SKILL.md` (NOVO) | Skill de exemplo real (sites completos, mobile-first, dark) — formato SKILL.md à la OpenCode. |
+| `axion/mcp.example.json` (NOVO) | Exemplo de servidor MCP stdio (filesystem). Copiado como `mcp.example.json`, nunca por cima de `mcp.json`. |
+| `start.sh` | Copia `axion.md` junto com os prompts; instala `~/Axion/skills/`; copia exemplo MCP se não houver config. |
+| `CLAUDE.md` | §2.5 novo: arquitetura de prompt/ferramentas/contexto. Mapa do repo atualizado (start.sh, skills/, mcp). |
+| **repo axion-companion** | `ApiModels.kt`: filtro de harness consertado (sem o `]`) + esconde `[SKILL CARREGADO`/`[RESUMO DA CONVERSA`/`[RESULTADO DA BUSCA WEB`; `ContractTest.kt` com testes dos filtros; versão 2.2.1 (versionCode 11). |
+| **axion-site/lib/chat/useAxionChat.ts** | Mesmo conserto de filtro do app. |
+
+### O que FOI verificado
+
+- **axiond.cpp compila limpo**: `g++ -std=c++17 -fsyntax-only` E compilação completa (-c)
+  contra llama.cpp@HEAD + nlohmann 3.11.3 — zero erros (só deprecation warnings de APIs do
+  llama.cpp HEAD, que não existem na versão instalada no aparelho).
+- Filtros do app testados por unidade JVM no CI (ContractTest).
+
+### O que NÃO foi verificado (seja honesto)
+
+- **Nada rodou no aparelho**: o daemon precisa ser recompilado no Termux (`bash start.sh` —
+  ele detecta o .cpp mais novo que o binário e recompila) e testado com o app/site de verdade.
+- MCP foi testado só por código: nenhum servidor MCP real subiu contra o handshake
+  (initialize/tools/list/tools/call com timeout). Se o primeiro servidor falhar, o prompt
+  lista como `indisponível` — degrada sem quebrar.
+- A compactação usa o modelo do próprio turno (local ou provedor): se o resumo sair fora do
+  formato (`## Objetivo` ausente), ela desiste e o `fit_history` corta por mensagem — sem
+  circuito infinito, mas sem compação também.
+- O AxionCode CLI (`axion-code/cli.js`) NÃO foi tocado — ainda usa o contrato antigo e não
+  conhece SKILL:/MCP: (roadmap).
+- HTTP/SSE MCP (só stdio na v1) e skills por repositório (só `~/Axion/skills` global) ficaram fora.
+
+## 1. Estado da entrega anterior (v1.0, sem bump de versão)
 
 Base: `Axion-main.zip` enviado pelo dono (SuXD-Dev), sem histórico git original. O primeiro commit
 (`baseline`) é esse zip intacto; o segundo contém só as mudanças desta sessão.

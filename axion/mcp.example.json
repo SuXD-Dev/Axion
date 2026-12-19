@@ -1,0 +1,10 @@
+{
+  "//": "Exemplo de configuração MCP do axiond (Model Context Protocol). Copie para mcp.json e ajuste. v1: servidores stdio (processo local, JSON-RPC por linhas). O processo sobe lazy no primeiro turno do modo Code; as ferramentas aparecem pro modelo num bloco <mcp_servers> e são chamadas com o protocolo 'MCP: <servidor> <ferramenta> {args}' — mesma aprovação do RUN:.",
+  "servers": [
+    {
+      "name": "filesystem",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/data/data/com.termux/files/home"]
+    }
+  ]
+}
