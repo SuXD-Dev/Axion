@@ -1,6 +1,15 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # ============================================================================
-#  COLD.sh — Axion V1.0 "COLD EDITION" — o script que faz TUDO
+#  start.sh — Axion V1.0.1 "COLD EDITION" — o script que faz TUDO
+#  (antes: COLD.sh — mesmo script, nome novo; o COLD continua sendo a EDIÇÃO)
+#
+#  V1.0.1 (stream que não cai mais + modo APP ONLY):
+#         · axiond 1.0.1: heartbeat SSE, Connection: close honesto, FIN gracioso,
+#           try/catch em todo turno (exceção matava o DAEMON INTEIRO), TCP keepalive
+#         · bash start.sh --app → APP ONLY: NÃO abre a versão web — soba SÓ a
+#           API/SSE pro AxionApp (sem --site, menos RAM, menos superfície)
+#         · termux-wake-lock quando existir: Doze/phantom-killer não congela
+#           mais o Termux no meio da resposta (era a causa invisível do erro)
 #
 #  V1.0: CURSORES CUSTOM + SYNC DE VERDADE + /welcome + /term arrumado:
 #         · Cursor custom: presets SVG (átomo, neon, mira…), envia PNG/JPEG/
@@ -77,15 +86,16 @@
 #         mais o servidor; dois use-after-scope latentes corrigidos
 # ============================================================================
 #  Uso (Termux, no diretório do axion):
-#    bash COLD.sh              → setup completo + build + sobe tudo
-#    bash COLD.sh --run        → só sobe (se já está tudo instalado)
-#    bash COLD.sh --tunnel     → também cria túnel público (cloudflared)
-#    bash COLD.sh --stop       → para o axiond
+#    bash start.sh              → setup completo + build + sobe tudo (site + app)
+#    bash start.sh --app         → APP ONLY: só API/SSE pro AxionApp, SEM web UI
+#    bash start.sh --run         → só sobe (se já está tudo instalado)
+#    bash start.sh --tunnel      → também cria túnel público (cloudflared)
+#    bash start.sh --stop        → para o axiond
 #  Acesso (user/senha — o site pede isso pra entrar):
-#    bash COLD.sh --add-user NOME  → cria acesso (senha pedida no terminal)
-#    bash COLD.sh --passwd NOME    → troca a senha (revoga sessões abertas)
-#    bash COLD.sh --del-user NOME  → remove o acesso
-#    bash COLD.sh --list-users     → quem tem acesso
+#    bash start.sh --add-user NOME  → cria acesso (senha pedida no terminal)
+#    bash start.sh --passwd NOME    → troca a senha (revoga sessões abertas)
+#    bash start.sh --del-user NOME  → remove o acesso
+#    bash start.sh --list-users     → quem tem acesso
 #
 #  v0.10.4: remove <stdfloat> da CÓPIA de build antes de compilar — é header
 #           C++23 que a libc++ do Termux NÃO tem (e nem é usado no código),
@@ -129,12 +139,13 @@ MODEL_URL="${AXION_MODEL_URL:-https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-
 MODEL_FILE="${AXION_MODEL_FILE:-qwen2.5-1.5b-instruct-q4_k_m.gguf}"
 MODEL_MIN_BYTES="${AXION_MODEL_MIN_BYTES:-900000000}"   # sane p/ Q4 de 1.5B; suba ao trocar
 MODEL="$AXION_DIR/models/$MODEL_FILE"       # resolvido AQUI — o --run também usa
-SRC_DIR="$(cd "$(dirname "$0")" && pwd)"    # pasta onde o COLD.sh mora
-RUN_ONLY=0; WANT_TUNNEL=0; STOP=0; USER_CMD=""
+SRC_DIR="$(cd "$(dirname "$0")" && pwd)"    # pasta onde o start.sh mora
+RUN_ONLY=0; WANT_TUNNEL=0; STOP=0; USER_CMD=""; APP_ONLY=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --run) RUN_ONLY=1 ;;
+    --app) APP_ONLY=1 ;;
     --tunnel) WANT_TUNNEL=1 ;;
     --stop) STOP=1 ;;
     --turbo)
@@ -162,7 +173,7 @@ die()  { printf "  ${R}✗ %s${N}\n" "$1"; exit 1; }
 
 cat << 'BANNER'
      _    ____  __  __
-    / \  |  _ \| \/  |     Axion V1.0.0 — COLD.sh
+    / \  |  _ \| \/  |     Axion V1.0.1 — start.sh
    / _ \ | | | | |\/| |     backend C++17 · llama.cpp · tudo num binário
   / ___ \| |_| | |  | |     AxionAI v1.0 (pensa escrevendo e APAGA) · AxionCode CLI
  /_/   \_\____/|_|  |_|     por A57 User ~ [suxd@sm-a576b]
@@ -440,6 +451,25 @@ except Exception:
 PYEOF2
 }
 
+# v1.0.1 — wake-lock quando existir: sem ele, o Doze/phantom-killer do OneUI
+# congela o Termux em background NO MEIO da resposta e o stream cai silencioso
+# (a causa invisível dos "unexpected end of stream" com tela apagada).
+command -v termux-wake-lock >/dev/null 2>&1 && \
+  { termux-wake-lock >/dev/null 2>&1 && ok "wake-lock ativo (Termux não dorme no meio da resposta)"; } || true
+
+if [ "$APP_ONLY" = "1" ]; then
+  printf "\n${B}APP ONLY — AxionApp:${N} web UI SUPRIMIDA${N}\n"
+  MY_IPS=$(my_ips || true)
+  FIRST_PORT="${PORTS//,*/}"
+  if [ -n "${MY_IPS// /}" ]; then
+    for ip_addr in $MY_IPS; do
+      [ -n "$ip_addr" ] || continue
+      printf "  ${G}▸${N} http://%s:%s   ${D}(ajustes → conexão no AxionApp)${N}\n" "$ip_addr" "$FIRST_PORT"
+    done
+  fi
+  printf "  ${D}app no MESMO aparelho? http://127.0.0.1:%s direto${N}\n" "$FIRST_PORT"
+  printf "  ${D}pra voltar ao modo completo (site + /term web): bash start.sh${N}\n\n"
+else
 printf "\n${B}URLs:${N}\n"
 MY_IPS=$(my_ips || true)
 FIRST_PORT="${PORTS//,*/}"
@@ -455,12 +485,16 @@ else
   warn "não achei seu IP — abra http://SEU_IP:$FIRST_PORT (Config → Sobre o telefone → Status)"
 fi
 printf "  ${Y}terminal:${N}      http://<seu-ip>:$FIRST_PORT/term   ${D}(bash de verdade)${N}\n\n"
+fi
 
 # sobe em background com log — se o binário/porta falhar, a gente VÊ o erro
 AXLOG="$AXION_DIR/axiond.log"
-runv "axiond nas portas $PORTS (modelo: $MODEL_FILE)" \
+# v1.0.1 --app: NÃO serve o site — só a API/SSE pro AxionApp.
+SITE_ARGS=()
+[ "$APP_ONLY" = "1" ] || SITE_ARGS+=(--site "$AXION_DIR/site")
+runv "axiond nas portas $PORTS (modelo: $MODEL_FILE)$([ "$APP_ONLY" = "1" ] && echo ' · APP ONLY')" \
   nohup "$SRC_DIR/axion-cpp/axiond" --port "$PORTS" --threads "$THREADS" --ctx "$CTX" \
-  --site "$AXION_DIR/site" --axion-dir "$AXION_DIR" --model "$MODEL" \
+  "${SITE_ARGS[@]}" --axion-dir "$AXION_DIR" --model "$MODEL" \
   >>"$AXLOG" 2>&1 &
 AXPID=$!
 
@@ -478,7 +512,10 @@ for i in $(seq 1 90); do
 done
 if [ "$up" = "1" ]; then
   ok "Axion NO AR: http://127.0.0.1:$FIRST_PORT (pid $AXPID)"
-  printf "  ${D}pare com: bash COLD.sh --stop${N}\n"
+  printf "  ${D}pare com: bash start.sh --stop${N}\n"
+  if [ "$APP_ONLY" = "1" ]; then
+    printf "\n  ${B}APP ONLY${N} — API pronta pro AxionApp em http://<seu-ip>:%s${N}\n\n" "$FIRST_PORT"
+  else
   # v0.15: as chamadas que a API responde — o mapa completo de quem escuta o quê
   printf "\n${B}CALLS ATIVAS (API):${N}\n"
   printf "  ${D}POST${N} /api/login ${D}· user+senha → token 30 dias${N}\n"
@@ -494,7 +531,8 @@ if [ "$up" = "1" ]; then
   printf "  ${D}GET ${N} /welcome ${D}· página pública sem login (como usar o Axion)${N}\n"
   printf "  ${D}GET ${N} /term ${D}· bash de verdade no navegador (xterm.js)${N}\n"
   printf "  ${D}CLI ${N} axioncode ${D}· AxionCode CLI (universal) — ${N}${D}~/Axion/axion-code${N}\n"
-  printf "  ${D}———— ${N}${D}total de chamadas de rede/build feitas por este COLD.sh: %02d${N}\n" "$CALLS"
+  printf "  ${D}———— ${N}${D}total de chamadas de rede/build feitas por este start.sh: %02d${N}\n" "$CALLS"
+  fi
 else
   warn "API não respondeu em 90s — modelo grande? log: $AXLOG"
 fi

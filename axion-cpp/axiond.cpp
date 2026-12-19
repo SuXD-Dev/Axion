@@ -34,6 +34,7 @@
 #include <memory>
 #include <mutex>
 #include <netinet/in.h>
+#include <netinet/tcp.h>   // v1.0.1: TCP_NODELAY/KEEPIDLE na conexão aceita
 #include <nlohmann/json.hpp>
 #include <pthread.h>
 #include <poll.h>
@@ -220,7 +221,16 @@ static int getenv_int(const char* k, int dflt) {
 }
 
 // ------------------------------------------------------------------ config
-static const char* VERSION = "1.0.0";
+// v1.0.1 "STREAM QUE NÃO CAI MAIS": 5 fixes no fim da linha do "unexpected end of stream"
+//   1. heartbeat SSE (": hb") — stream nunca fica mudo >10s (busca/provedor lento);
+//   2. mutex de write — heartbeat nunca intercala frames com o turno;
+//   3. Connection: close HONESTO em toda resposta (handle_conn atende UM request
+//      e fecha — keep-alive no header era promessa falsa, matava pool do client);
+//   4. close_grace(): FIN + dreno antes do close — RST nunca mais;
+//   5. try/catch: exceção num turno era std::terminate e DERRUBAVA O DAEMON
+//      inteiro (todas as conexões caiam juntas). Agora: evento error+done,
+//      log em ~/Axion/axiond_errors.log, daemon continua vivo.
+static const char* VERSION = "1.0.1";
 struct Config {
     std::string axion_dir;      // ~/Axion (ou AXION_DIR)
     std::string model_path;     // GGUF
@@ -3357,7 +3367,10 @@ static bool recv_http(int sock, HttpReq& req, int timeout_s = 30) {
 struct HttpHelper {
     int sock;
     bool keep_alive;
+    mutable bool sse_opened = false;    // v1.0.1: caminho de erro sabe se o stream abriu
+    mutable std::mutex write_mu;        // v1.0.1: heartbeat × turno nunca intercalam writes
     bool send_raw(const std::string& data) const {
+        std::lock_guard<std::mutex> lk(write_mu);
         size_t off = 0;
         while (off < data.size()) {
             ssize_t n = ::send(sock, data.data() + off, data.size() - off, MSG_NOSIGNAL);
@@ -3398,9 +3411,35 @@ struct HttpHelper {
         h += "X-Accel-Buffering: no\r\n";
         h += "Connection: close\r\n\r\n";
         send_raw(h);
+        sse_opened = true;              // v1.0.1: agora o catch de erro manda error+done
     }
     bool sse(const json& j) const {
         return send_raw("data: " + j.dump(-1, ' ', false, json::error_handler_t::replace) + "\n\n");
+    }
+    // v1.0.1: comentário SSE de keep-alive — cliente ignora, a pilha TCP vê vida
+    bool sse_ping() const { return send_raw(": hb\n\n"); }
+};
+
+// v1.0.1 — heartbeat do turno SSE: ping a cada ~10s enquanto a resposta corre.
+// RAII: o destructor para a thread em TODOS os caminhos de saída de sse_turn.
+struct SseHeartbeat {
+    const HttpHelper* hp;
+    std::atomic<bool> stop_{false};
+    std::thread th;
+    explicit SseHeartbeat(const HttpHelper* h) : hp(h) {
+        if (!hp || !hp->sse_opened) return;
+        th = std::thread([this] {
+            while (!stop_.load()) {
+                for (int i = 0; i < 20 && !stop_.load(); i++)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+                if (stop_.load()) break;
+                if (!hp->sse_ping()) break;   // cliente caiu: para de pingar
+            }
+        });
+    }
+    ~SseHeartbeat() {
+        stop_ = true;
+        if (th.joinable()) th.join();
     }
 };
 
@@ -4137,6 +4176,10 @@ static void sse_turn(HttpHelper& hp, HttpReq& req, const json& b, bool is_step) 
     bool auto_approve = b.value("auto", false);
     g_turn_stop = false;                       // /api/stop é POR TURNO agora
     hp.sse_open();
+    // v1.0.1 — o stream nunca fica mudo por cima de 10s (busca web, provedor lento,
+    // modelo grande carregando): heartbeat em comentário SSE. RAII para sozinho
+    // em TODOS os returns daqui pra baixo.
+    SseHeartbeat hb_(&hp);
 
     if (!is_step) {
         bool regen = b.value("regenerate", false);
@@ -4374,17 +4417,56 @@ static void sse_turn(HttpHelper& hp, HttpReq& req, const json& b, bool is_step) 
 }
 
 
+// ------------------------------------------------------------------ higiene de fim de vida (v1.0.1)
+
+// Loga o que antes era std::terminate (thread sem catch = daemon INTEIRO morto).
+// Nem que seja pra gente VER o motivo depois — ~/Axion/axiond_errors.log.
+static void log_crash(const char* onde, const char* oque) {
+    std::string path = CFG.axion_dir + "/axiond_errors.log";
+    std::ofstream f(path, std::ios::app);
+    char tbuf[64] = {0};
+    time_t t = ::time(nullptr);
+    struct tm tmv{};
+    localtime_r(&t, &tmv);
+    ::strftime(tbuf, sizeof tbuf, "%F %T", &tmv);
+    std::cerr << "AXION ERRO INTERNO (" << onde << "): " << (oque ? oque : "?") << "\n";
+    if (!f) return;
+    f << "[" << tbuf << "] " << onde << ": " << (oque ? oque : "?") << "\n";
+}
+
+// FIN antes do close: fechar socket com bytes não lidos no receive buffer manda
+// RST em vez de FIN — o cliente via isso como "unexpected end of stream". Drenamos
+// até 240ms e fechamos limpo.
+static void close_grace(int sock) {
+    if (sock < 0) return;
+    ::shutdown(sock, SHUT_WR);
+    struct pollfd pfd{sock, POLLIN, 0};
+    char sink[2048];
+    int waited = 0;
+    while (waited < 240) {
+        int pr = ::poll(&pfd, 1, 60);
+        if (pr < 0) break;
+        if (pr == 0) { waited += 60; continue; }
+        ssize_t n = ::recv(sock, sink, sizeof sink, 0);
+        if (n <= 0) break;
+    }
+    ::close(sock);
+}
+
 // ------------------------------------------------------------------ roteador
 static void handle_conn(int sock) {
     HttpReq req;
     req.sock = sock;
-    if (!recv_http(sock, req)) { ::close(sock); return; }
-    HttpHelper hp{sock, true};
+    if (!recv_http(sock, req)) { close_grace(sock); return; }
+    // v1.0.1 — Connection: close HONESTO: este roteador atende UM request e fecha.
+    // Dizer keep-alive e fechar era a promessa falsa que envenenava o pool do
+    // cliente (okhttp reaproveitava socket morto → "unexpected end of stream").
+    HttpHelper hp{sock, false};
 
     // OPTIONS → CORS preflight
     if (req.method == "OPTIONS") {
         hp.header(204, "text/plain", 0);
-        ::close(sock);
+        close_grace(sock);
         return;
     }
 
@@ -4400,7 +4482,7 @@ static void handle_conn(int sock) {
                     if (ext == "css") mime = "text/css; charset=utf-8";
                     hp.header(200, mime, data.size());
                     hp.send_raw(data);
-                    ::close(sock);
+                    close_grace(sock);
                     return;
                 }
             }
@@ -4409,7 +4491,7 @@ static void handle_conn(int sock) {
         if (page.empty()) page = "<h1>Axion /term</h1><p>term.html ausente</p>";
         hp.header(200, "text/html; charset=utf-8", page.size());
         hp.send_raw(page);
-        ::close(sock);
+        close_grace(sock);
         return;
     }
 
@@ -4431,7 +4513,7 @@ static void handle_conn(int sock) {
                          return ::uname(&un) == 0 ? std::string(un.sysname) + " " + un.machine
                                                   : std::string("desconhecido");
                      }()}});
-        ::close(sock);
+        close_grace(sock);
         return;
     }
 
@@ -4443,7 +4525,7 @@ static void handle_conn(int sock) {
             std::string st = AUTH->check(req.key(), false, &who, &retry);
             if (st != "ok") {
                 hp.json_out({{"error","faça login pra usar o terminal"}, {"auth_required", true}}, 401);
-                ::close(sock);
+                close_grace(sock);
                 return;
             }
         }
@@ -4452,35 +4534,35 @@ static void handle_conn(int sock) {
             Pty p = TERM.spawn(b.value("cwd", ""));
             std::thread(&TermHub::reader_loop, &TERM, p.id).detach();
             hp.json_out({{"id", p.id}});
-            ::close(sock);
+            close_grace(sock);
             return;
         }
         if (req.method == "POST" && req.path == "/api/term/input") {
             json b; try { b = json::parse(req.body); } catch (...) {}
             TERM.write(b.value("id",""), b.value("data",""));
             hp.json_out({{"ok", true}});
-            ::close(sock);
+            close_grace(sock);
             return;
         }
         if (req.method == "POST" && req.path == "/api/term/resize") {
             json b; try { b = json::parse(req.body); } catch (...) {}
             TERM.resize(b.value("id",""), b.value("cols",110), b.value("rows",32));
             hp.json_out({{"ok", true}});
-            ::close(sock);
+            close_grace(sock);
             return;
         }
         if (req.method == "GET" && req.path == "/api/term/stream") {
             std::string id;
             for (auto& kv : split(req.query, '&'))
                 if (starts_with(kv, "id=")) id = url_decode(kv.substr(3));
-            if (!TERM.alive(id)) { hp.json_out({{"error","pty morto"}}, 404); ::close(sock); return; }
+            if (!TERM.alive(id)) { hp.json_out({{"error","pty morto"}}, 404); close_grace(sock); return; }
             hp.sse_open();
             TERM.attach(id, sock);
             hp.sse({{"type","hello"},{"id", id}});
             return;   // socket fica vivo: reader_loop escreve nele
         }
         hp.json_out({{"error","rota de terminal desconhecida"}}, 404);
-        ::close(sock);
+        close_grace(sock);
         return;
     }
 
@@ -4508,7 +4590,7 @@ static void handle_conn(int sock) {
             std::string name = json_str(b, "user", ""), pass = json_str(b, "pass", "");
             if (name.empty() || pass.empty()) {
                 hp.json_out({{"error","manda user e pass"}}, 400);
-                ::close(sock); return;
+                close_grace(sock); return;
             }
             UserEntry u;
             if (USERS->verify(name, pass, &u)) {
@@ -4518,51 +4600,51 @@ static void handle_conn(int sock) {
                 hp.json_out({{"error","usuário ou senha errados"},
                              {"auth_required", AUTH->active()}}, AUTH->active() ? 401 : 400);
             }
-            ::close(sock); return;
+            close_grace(sock); return;
         }
         if (req.method == "POST" && req.path == "/api/logout") {
             AUTH->revoke(req.key());
             hp.json_out({{"ok", true}});
-            ::close(sock); return;
+            close_grace(sock); return;
         }
         if (req.method == "GET" && req.path == "/api/me") {
-            if (!auth_ok(false)) { ::close(sock); return; }
+            if (!auth_ok(false)) { close_grace(sock); return; }
             hp.json_out({{"me", AUTH->me(req.key())}, {"enabled", AUTH->active()}});
-            ::close(sock); return;
+            close_grace(sock); return;
         }
         if (req.method == "GET" && req.path == "/api/sessions") {
-            if (!auth_ok(false)) { ::close(sock); return; }
+            if (!auth_ok(false)) { close_grace(sock); return; }
             hp.json_out(SESS->list());
-            ::close(sock); return;
+            close_grace(sock); return;
         }
         if (req.method == "GET" && starts_with(req.path, "/api/session")) {
             std::string sid;
             for (auto& kv : split(req.query, '&')) if (starts_with(kv, "id=")) sid = url_decode(kv.substr(3));
             Session* s = SESS->get(sid);
-            if (!s) { hp.json_out({{"error","sessão não encontrada"}}, 404); ::close(sock); return; }
+            if (!s) { hp.json_out({{"error","sessão não encontrada"}}, 404); close_grace(sock); return; }
             json j = {{"id", s->id}, {"title", s->title}, {"cwd", s->cwd}, {"mode", s->mode},
                       {"messages", s->messages}, {"pending", s->pending}};
             hp.json_out(j);
-            ::close(sock); return;
+            close_grace(sock); return;
         }
         if (req.method == "POST" && req.path == "/api/session") {
-            if (!auth_ok(false)) { ::close(sock); return; }
+            if (!auth_ok(false)) { close_grace(sock); return; }
             json b; try { b = json::parse(req.body); } catch (...) {}
             Session* s = SESS->create(b.value("cwd", getenv("HOME")));
             hp.json_out({{"id", s->id}, {"title", s->title}, {"cwd", s->cwd},
                          {"mode", s->mode}, {"messages", json::array()}, {"pending", nullptr}});
-            ::close(sock); return;
+            close_grace(sock); return;
         }
         if (req.method == "DELETE" && starts_with(req.path, "/api/session")) {
-            if (!auth_ok(false)) { ::close(sock); return; }
+            if (!auth_ok(false)) { close_grace(sock); return; }
             std::string sid;
             for (auto& kv : split(req.query, '&')) if (starts_with(kv, "id=")) sid = url_decode(kv.substr(3));
             SESS->del(sid);
             hp.json_out({{"ok", true}});
-            ::close(sock); return;
+            close_grace(sock); return;
         }
         if (req.method == "GET" && (req.path == "/api/memories" || req.path == "/api/memories/search")) {
-            if (!auth_ok(false)) { ::close(sock); return; }
+            if (!auth_ok(false)) { close_grace(sock); return; }
             if (req.path == "/api/memories/search") {
                 std::string q;
                 for (auto& kv : split(req.query, '&')) if (starts_with(kv, "q=")) q = url_decode(kv.substr(2));
@@ -4572,44 +4654,61 @@ static void handle_conn(int sock) {
             } else {
                 hp.json_out(MEM->all());
             }
-            ::close(sock); return;
+            close_grace(sock); return;
         }
         if (req.method == "POST" && req.path == "/api/memories") {
-            if (!auth_ok(false)) { ::close(sock); return; }
+            if (!auth_ok(false)) { close_grace(sock); return; }
             json b; try { b = json::parse(req.body); } catch (...) {}
             MEM->add(b.value("text",""));
             hp.json_out({{"ok", true}});
-            ::close(sock); return;
+            close_grace(sock); return;
         }
         if (req.method == "DELETE" && req.path == "/api/memories") {
-            if (!auth_ok(false)) { ::close(sock); return; }
+            if (!auth_ok(false)) { close_grace(sock); return; }
             json b; try { b = json::parse(req.body); } catch (...) {}
             hp.json_out({{"ok", MEM->del(b.value("id", 0))}});
-            ::close(sock); return;
+            close_grace(sock); return;
         }
         if (req.method == "POST" && req.path == "/api/search") {
-            if (!auth_ok(false)) { ::close(sock); return; }
+            if (!auth_ok(false)) { close_grace(sock); return; }
             json b; try { b = json::parse(req.body); } catch (...) {}
             hp.json_out(WebClient::search(b.value("q",""), b.value("k", 4)));
-            ::close(sock); return;
+            close_grace(sock); return;
         }
         if (req.method == "POST" && (req.path == "/api/chat" || req.path == "/api/step")) {
-            if (!auth_ok(req.path == "/api/chat")) { ::close(sock); return; }
+            if (!auth_ok(req.path == "/api/chat")) { close_grace(sock); return; }
             json b; try { b = json::parse(req.body); } catch (...) {
-                hp.json_out({{"error","json inválido"}}, 400); ::close(sock); return;
+                hp.json_out({{"error","json inválido"}}, 400); close_grace(sock); return;
             }
             if (req.path == "/api/chat") {
-                sse_turn(hp, req, b, false);
+                // v1.0.1 — exceção aqui era std::terminate: o DAEMON INTEIRO morria e
+                // TODAS as conexões caiam juntas (era a raiz invisível do erro).
+                try {
+                    sse_turn(hp, req, b, false);
+                } catch (const std::exception& e) {
+                    log_crash("chat", e.what());
+                    try {
+                        if (hp.sse_opened) {
+                            hp.sse({{"type","error"},{"message","erro interno no axiond — a resposta foi interrompida, mas o daemon segue vivo; dá pra continuar"}});
+                            hp.sse({{"type","done"}});
+                        } else {
+                            hp.json_out({{"error","erro interno no axiond"}}, 500);
+                        }
+                    } catch (...) {}
+                } catch (...) {
+                    log_crash("chat", "exceção desconhecida");
+                    try { if (hp.sse_opened) hp.sse({{"type","done"}}); } catch (...) {}
+                }
             } else {
                 // aprovação de comando
                 Session* s = SESS->get(b.value("session_id",""));
-                if (!s) { hp.json_out({{"error","sessão inválida"}}, 404); ::close(sock); return; }
+                if (!s) { hp.json_out({{"error","sessão inválida"}}, 404); close_grace(sock); return; }
                 json p = s->pending;
                 if (p.is_null() || p.value("id","") != b.value("cmd_id","")) {
                     hp.sse_open();
                     hp.sse({{"type","error"},{"message","não há comando pendente nessa sessão"}});
                     hp.sse({{"type","done"}});
-                    ::close(sock); return;
+                    close_grace(sock); return;
                 }
                 hp.sse_open();
                 bool approved = b.value("approved", false);
@@ -4630,28 +4729,40 @@ static void handle_conn(int sock) {
                 s->pending = nullptr;
                 s->messages.push_back(json{{"role","user"},{"content", tool_message(results, s->cwd)}});
                 SESS->save(*s);
-                sse_turn(hp, req, b, true);
+                // v1.0.1 — mesma blindagem de exceção do /api/chat
+                try {
+                    sse_turn(hp, req, b, true);
+                } catch (const std::exception& e) {
+                    log_crash("step", e.what());
+                    try {
+                        hp.sse({{"type","error"},{"message","erro interno no axiond durante o passo — o daemon segue vivo"}});
+                        hp.sse({{"type","done"}});
+                    } catch (...) {}
+                } catch (...) {
+                    log_crash("step", "exceção desconhecida");
+                    try { hp.sse({{"type","done"}}); } catch (...) {}
+                }
             }
-            ::close(sock); return;
+            close_grace(sock); return;
         }
         if (req.method == "POST" && req.path == "/api/stop") {
-            if (!auth_ok(false)) { ::close(sock); return; }
+            if (!auth_ok(false)) { close_grace(sock); return; }
             g_turn_stop = true;
             hp.json_out({{"ok", true}});
-            ::close(sock); return;
+            close_grace(sock); return;
         }
         if (starts_with(req.path, "/api/providers")) {
             handle_providers(hp, req);
-            ::close(sock); return;
+            close_grace(sock); return;
         }
         // ---- wallpapers (v0.15): upload do celular → nuvem pessoal do Axion ----
         if (req.method == "GET" && req.path == "/api/wallpapers") {
-            if (!auth_ok(false)) { ::close(sock); return; }
+            if (!auth_ok(false)) { close_grace(sock); return; }
             hp.json_out(WALLS->list());
-            ::close(sock); return;
+            close_grace(sock); return;
         }
         if (req.method == "POST" && req.path == "/api/wallpaper") {
-            if (!auth_ok(false)) { ::close(sock); return; }
+            if (!auth_ok(false)) { close_grace(sock); return; }
             std::string name = "wallpaper";
             auto h = req.headers.find("x-filename");
             if (h != req.headers.end()) name = h->second;
@@ -4659,23 +4770,23 @@ static void handle_conn(int sock) {
             std::string err;
             if (!WALLS->add(name, req.body, &it, &err)) {
                 hp.json_out({{"error", err}}, 400);
-                ::close(sock); return;
+                close_grace(sock); return;
             }
             hp.json_out({{"id", it.id}, {"name", it.name}, {"mime", it.mime}, {"bytes", it.bytes},
                          {"url", "/wallpapers/" + it.file}});
-            ::close(sock); return;
+            close_grace(sock); return;
         }
         if (req.method == "DELETE" && req.path == "/api/wallpaper") {
-            if (!auth_ok(false)) { ::close(sock); return; }
+            if (!auth_ok(false)) { close_grace(sock); return; }
             std::string id;
             for (auto& kv : split(req.query, '&')) if (starts_with(kv, "id=")) id = url_decode(kv.substr(3));
-            if (!WALLS->del(id)) { hp.json_out({{"error", "wallpaper não encontrado"}}, 404); ::close(sock); return; }
+            if (!WALLS->del(id)) { hp.json_out({{"error", "wallpaper não encontrado"}}, 404); close_grace(sock); return; }
             hp.json_out({{"ok", true}});
-            ::close(sock); return;
+            close_grace(sock); return;
         }
         // ---- paleta de cores por visão (v0.15): o modelo de visão lê o wallpaper ----
         if (req.method == "POST" && req.path == "/api/vision/palette") {
-            if (!auth_ok(false)) { ::close(sock); return; }
+            if (!auth_ok(false)) { close_grace(sock); return; }
             json b2 = json::parse(req.body, nullptr, false);
             if (!b2.is_object()) b2 = json::object();
             std::string mime, b64;
@@ -4684,7 +4795,7 @@ static void handle_conn(int sock) {
             if (!wid.empty()) {
                 if (!WALLS->item_by_id(wid, &it)) {
                     hp.json_out({{"error", "wallpaper não encontrado"}}, 404);
-                    ::close(sock); return;
+                    close_grace(sock); return;
                 }
                 mime = it.mime;
                 b64 = base64_encode(file_slurp(CFG.axion_dir + "/wallpapers/" + it.file));
@@ -4698,14 +4809,14 @@ static void handle_conn(int sock) {
             }
             if (mime.empty() || b64.empty() || b64.size() > 18 * 1024 * 1024) {
                 hp.json_out({{"error", "manda data_url (data:image/png;base64,…) ou wallpaper_id de um wallpaper"}}, 400);
-                ::close(sock); return;
+                close_grace(sock); return;
             }
             std::string err, who;
             json pal = vision_palette(mime, b64, &err, &who);
-            if (pal.is_null()) { hp.json_out({{"error", err}}, 502); ::close(sock); return; }
+            if (pal.is_null()) { hp.json_out({{"error", err}}, 502); close_grace(sock); return; }
             hp.json_out(json{{"ok", true}, {"model", who.empty() ? "?" : who},
                              {"nome", json_str(pal, "nome", "paleta")}, {"cores", pal["cores"]}});
-            ::close(sock); return;
+            close_grace(sock); return;
         }
         // ---- prefs sincronizadas (v1.0): tema/wallpaper/cursor/persona iguais em todo device ----
         if (req.method == "GET" && req.path == "/api/prefs") {
@@ -4715,12 +4826,12 @@ static void handle_conn(int sock) {
                 std::string st = AUTH->check(req.key(), false, &who, &retry);
                 if (st != "ok") {
                     hp.json_out({{"error", "faça login pra sincronizar"}, {"auth_required", true}}, 401);
-                    ::close(sock); return;
+                    close_grace(sock); return;
                 }
             }
             if (who.empty()) who = "local";
             hp.json_out({{"user", who}, {"prefs", PREFS->get(who)}});
-            ::close(sock); return;
+            close_grace(sock); return;
         }
         if (req.method == "PUT" && req.path == "/api/prefs") {
             std::string who = "local";
@@ -4729,31 +4840,31 @@ static void handle_conn(int sock) {
                 std::string st = AUTH->check(req.key(), false, &who, &retry);
                 if (st != "ok") {
                     hp.json_out({{"error", "faça login pra sincronizar"}, {"auth_required", true}}, 401);
-                    ::close(sock); return;
+                    close_grace(sock); return;
                 }
             }
             if (who.empty()) who = "local";
             json b = json::parse(req.body, nullptr, false);
             if (!b.is_object() || !b.contains("prefs") || !b["prefs"].is_object()) {
                 hp.json_out({{"error", "manda {\"prefs\": { ... }}"}}, 400);
-                ::close(sock); return;
+                close_grace(sock); return;
             }
             std::string err;
             if (!PREFS->put(who, b["prefs"], &err)) {
                 hp.json_out({{"error", err}}, 400);
-                ::close(sock); return;
+                close_grace(sock); return;
             }
             hp.json_out({{"ok", true}, {"user", who}});
-            ::close(sock); return;
+            close_grace(sock); return;
         }
         // ---- cursores custom (v1.0): upload tipo wallpaper + CSS cursor:url() ----
         if (req.method == "GET" && req.path == "/api/cursors") {
-            if (!auth_ok(false)) { ::close(sock); return; }
+            if (!auth_ok(false)) { close_grace(sock); return; }
             hp.json_out(CURS->list());
-            ::close(sock); return;
+            close_grace(sock); return;
         }
         if (req.method == "POST" && req.path == "/api/cursor") {
-            if (!auth_ok(false)) { ::close(sock); return; }
+            if (!auth_ok(false)) { close_grace(sock); return; }
             std::string name = "cursor";
             auto h = req.headers.find("x-filename");
             if (h != req.headers.end()) name = h->second;
@@ -4761,22 +4872,22 @@ static void handle_conn(int sock) {
             std::string err;
             if (!CURS->add(name, req.body, &it, &err)) {
                 hp.json_out({{"error", err}}, 400);
-                ::close(sock); return;
+                close_grace(sock); return;
             }
             hp.json_out({{"id", it.id}, {"name", it.name}, {"mime", it.mime}, {"bytes", it.bytes},
                          {"url", "/cursors/" + it.file}});
-            ::close(sock); return;
+            close_grace(sock); return;
         }
         if (req.method == "DELETE" && req.path == "/api/cursor") {
-            if (!auth_ok(false)) { ::close(sock); return; }
+            if (!auth_ok(false)) { close_grace(sock); return; }
             std::string id;
             for (auto& kv : split(req.query, '&')) if (starts_with(kv, "id=")) id = url_decode(kv.substr(3));
-            if (!CURS->del(id)) { hp.json_out({{"error", "cursor não encontrado"}}, 404); ::close(sock); return; }
+            if (!CURS->del(id)) { hp.json_out({{"error", "cursor não encontrado"}}, 404); close_grace(sock); return; }
             hp.json_out({{"ok", true}});
-            ::close(sock); return;
+            close_grace(sock); return;
         }
         hp.json_out({{"error","rota desconhecida"}}, 404);
-        ::close(sock); return;
+        close_grace(sock); return;
     }
 
     // ---- /wallpapers/<arquivo> (v0.15): a imagem em si — ?key= autentica, pois <img>
@@ -4788,25 +4899,25 @@ static void handle_conn(int sock) {
             std::string st = AUTH->check(req.key(), false, &who, &retry);
             if (st != "ok") {
                 hp.json_out({{"error", "faça login pra ver os wallpapers"}, {"auth_required", true}}, 401);
-                ::close(sock);
+                close_grace(sock);
                 return;
             }
         }
         std::string f = req.path.substr(strlen("/wallpapers/"));
         if (f.find("..") != std::string::npos || f.find('/') != std::string::npos || f.find('%') != std::string::npos) {
             hp.json_out({{"error", "arquivo estranho"}}, 404);
-            ::close(sock);
+            close_grace(sock);
             return;
         }
         std::string full = WALLS->path_of_file(f);
         std::string data = full.empty() ? "" : file_slurp(full);
-        if (data.empty()) { hp.json_out({{"error", "wallpaper não encontrado"}}, 404); ::close(sock); return; }
+        if (data.empty()) { hp.json_out({{"error", "wallpaper não encontrado"}}, 404); close_grace(sock); return; }
         std::string ext = f.substr(f.rfind('.') + 1);
         const char* mime = ext == "png" ? "image/png" : (ext == "jpg" || ext == "jpeg") ? "image/jpeg" : "image/webp";
         std::vector<std::pair<std::string, std::string>> nh{{"Cache-Control", "public, max-age=86400"}};
         hp.header(200, mime, data.size(), nh);
         hp.send_raw(data);
-        ::close(sock);
+        close_grace(sock);
         return;
     }
 
@@ -4818,19 +4929,19 @@ static void handle_conn(int sock) {
             std::string st = AUTH->check(req.key(), false, &who, &retry);
             if (st != "ok") {
                 hp.json_out({{"error", "faça login pra ver os cursores"}, {"auth_required", true}}, 401);
-                ::close(sock);
+                close_grace(sock);
                 return;
             }
         }
         std::string f = req.path.substr(strlen("/cursors/"));
         if (f.find("..") != std::string::npos || f.find('/') != std::string::npos || f.find('%') != std::string::npos) {
             hp.json_out({{"error", "arquivo estranho"}}, 404);
-            ::close(sock);
+            close_grace(sock);
             return;
         }
         std::string full = CURS->path_of_file(f);
         std::string data = full.empty() ? "" : file_slurp(full);
-        if (data.empty()) { hp.json_out({{"error", "cursor não encontrado"}}, 404); ::close(sock); return; }
+        if (data.empty()) { hp.json_out({{"error", "cursor não encontrado"}}, 404); close_grace(sock); return; }
         std::string ext = f.substr(f.rfind('.') + 1);
         const char* mime = ext == "png" ? "image/png" : (ext == "jpg" || ext == "jpeg") ? "image/jpeg"
                          : ext == "webp" ? "image/webp" : ext == "svg" ? "image/svg+xml"
@@ -4838,16 +4949,16 @@ static void handle_conn(int sock) {
         std::vector<std::pair<std::string, std::string>> nh{{"Cache-Control", "public, max-age=86400"}};
         hp.header(200, mime, data.size(), nh);
         hp.send_raw(data);
-        ::close(sock);
+        close_grace(sock);
         return;
     }
 
     // ---- estático (site Next) ----
     if (req.method == "GET" || req.method == "HEAD") {
-        if (serve_static(hp, req)) { ::close(sock); return; }
+        if (serve_static(hp, req)) { close_grace(sock); return; }
     }
     hp.json_out({{"error","rota desconhecida"}}, 404);
-    ::close(sock);
+    close_grace(sock);
 }
 
 // ------------------------------------------------------------------ main
@@ -4872,7 +4983,29 @@ static void listener_loop(int port) {
         if (pr <= 0) continue;
         int c = ::accept(srv, nullptr, nullptr);
         if (c < 0) continue;
-        std::thread(handle_conn, c).detach();
+        // v1.0.1 — higiene TCP: sem Nagle (token a token é minúsculo) e keepalive
+        // CURTO (cliente morto é detectado em ~35s → o write falha → o turno
+        // finaliza salvo, em vez de pendurar a sessão inteira).
+        int on = 1;
+        ::setsockopt(c, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
+        ::setsockopt(c, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof on);
+        int ka_idle = 15, ka_int = 5, ka_cnt = 4;
+        ::setsockopt(c, IPPROTO_TCP, TCP_KEEPIDLE, &ka_idle, sizeof ka_idle);
+        ::setsockopt(c, IPPROTO_TCP, TCP_KEEPINTVL, &ka_int, sizeof ka_int);
+        ::setsockopt(c, IPPROTO_TCP, TCP_KEEPCNT, &ka_cnt, sizeof ka_cnt);
+        // v1.0.1 — ÚLTIMO recurso: exceção em QUALQUER rota derrubava o daemon
+        // (std::terminate). Aqui ela morre sozinha, logada, socket limpo.
+        std::thread([](int c2) {
+            try {
+                handle_conn(c2);
+            } catch (const std::exception& e) {
+                log_crash("conn", e.what());
+                close_grace(c2);
+            } catch (...) {
+                log_crash("conn", "exceção desconhecida");
+                close_grace(c2);
+            }
+        }, c).detach();
     }
     ::close(srv);
 }
