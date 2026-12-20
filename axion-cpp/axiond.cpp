@@ -230,7 +230,7 @@ static int getenv_int(const char* k, int dflt) {
 //   5. try/catch: exceção num turno era std::terminate e DERRUBAVA O DAEMON
 //      inteiro (todas as conexões caiam juntas). Agora: evento error+done,
 //      log em ~/Axion/axiond_errors.log, daemon continua vivo.
-static const char* VERSION = "1.0.1";
+static const char* VERSION = "1.0.2";
 struct Config {
     std::string axion_dir;      // ~/Axion (ou AXION_DIR)
     std::string model_path;     // GGUF
@@ -378,16 +378,39 @@ public:
     bool busy() { std::lock_guard<std::mutex> lk(gen_lock_, std::adopt_lock); return false; }
     // busy(): mantido simples — a UI pergunta ao lock via health
 
-    // gera com callback por delta; retorna texto completo
+    // gera com callback por delta; retorna texto completo.
+    // keep_prefix: parte inicial do prompt que NUNCA pode ser cortada (o system
+    // prompt/identidade). Quando a janela estoura, o corte antigo jogava fora o
+    // COMEÇO do prompt — o modelo perdia a identidade inteira e "virava o
+    // usuário" (bug real do modo Code, onde o prompt é o mais longo). Agora o
+    // prefixo é preservado e o que sai é o histórico mais antigo (meio).
     std::string generate(const std::string& prompt, const GenParams& p,
                          const std::function<bool(const std::string&)>& on_delta,
-                         std::string* err = nullptr) {
+                         std::string* err = nullptr,
+                         const std::string& keep_prefix = "") {
         std::lock_guard<std::mutex> lk(gen_lock_);
         double t0 = now_ts();
         std::vector<llama_token> toks = tokenize(prompt, true);
-        if ((int)toks.size() >= n_ctx_ - 16) {           // janela estourou: corta início
-            size_t drop = toks.size() - (size_t)(n_ctx_ - 32);
-            if (drop < toks.size()) toks.erase(toks.begin(), toks.begin() + (long)drop);
+        if ((int)toks.size() >= n_ctx_ - 16) {           // janela estourou
+            const size_t budget = (size_t)(n_ctx_ - 32);
+            bool kept_prefix = false;
+            if (!keep_prefix.empty() && prompt.size() > keep_prefix.size() &&
+                prompt.compare(0, keep_prefix.size(), keep_prefix) == 0) {
+                // preserva o system prompt (identidade) e descarta o histórico velho
+                std::vector<llama_token> head = tokenize(keep_prefix, true);
+                std::vector<llama_token> tail = tokenize(prompt.substr(keep_prefix.size()), false);
+                if (head.size() + 8 < budget && tail.size() > budget - head.size()) {
+                    size_t drop = tail.size() - (budget - head.size());
+                    tail.erase(tail.begin(), tail.begin() + (long)drop);
+                    toks = head;
+                    toks.insert(toks.end(), tail.begin(), tail.end());
+                    kept_prefix = true;
+                }
+            }
+            if (!kept_prefix) {
+                size_t drop = toks.size() - budget;
+                if (drop < toks.size()) toks.erase(toks.begin(), toks.begin() + (long)drop);
+            }
             // janela cortada à mão: o cache do prefixo não serve mais
             kv_prefix_.clear(); kv_state_.clear(); kv_state_size_ = 0;
             llama_memory_clear(llama_get_memory(ctx_), true);
@@ -912,6 +935,34 @@ static bool is_harness_msg(const std::string& content) {
            starts_with(content, "[SKILL CARREGADO") ||
            starts_with(content, "[RESUMO DA CONVERSA") ||
            starts_with(content, "[RESULTADO DA BUSCA WEB");
+}
+
+// v1.0.2 — GUARDA DE PAPEL: a resposta do modelo nunca pode parecer fala do usuário.
+// O que é removido do texto do ASSISTENTE (nunca do histórico):
+//  · rótulos de papel que o modelo imitou no começo ("user:", "usuário:", "assistant:");
+//  · blocos de harness que o modelo copiou em vez de interpretar ([SAÍDA DO TERMINAL…],
+//    <terminal-output>, <skill_content>, <summary>, [FIM DA SAÍDA]).
+// É a última linha de defesa depois do prompt (axion.md) e do lembrete final —
+// o OpenCode chama isso de separar "harness input" de "user speech": o modelo
+// recebe blocos marcados e é instruído a NUNCA reproduzi-los; aqui garantimos.
+static std::string sanitize_assistant(std::string s) {
+    // atenção: acentos entram como bytes UTF-8 explícitos (raw string + classe
+    // de caracteres não casa multibyte corretamente no std::regex)
+    static const std::regex label(
+        "^[ \t]*(user|usu\xc3\xa1rio|usu\xc3\xa1ria|human|assistant|assistente|system|sistema)[ \t]*:[ \t]*",
+        std::regex::icase);
+    s = std::regex_replace(s, label, "");
+    static const std::regex harness_line(
+        "\\[(SA\xc3\x8d" "DA DO TERMINAL|SKILL CARREGADO|RESUMO DA CONVERSA|"
+        "RESULTADO DA BUSCA WEB|FIM DA SA\xc3\x8d" "DA)[^\\n]*\\]",
+        std::regex::icase);
+    s = std::regex_replace(s, harness_line, "");
+    for (const char* tag : {"<terminal-output>", "</terminal-output>", "<skill_content>",
+                            "</skill_content>", "<summary>", "</summary>", "<mcp_servers>",
+                            "</mcp_servers>"}) {
+        s = replace_all(s, tag, "");
+    }
+    return trim(s);
 }
 
 class Sessions {
@@ -4475,7 +4526,9 @@ static bool local_turn(const HttpHelper& hp, const std::string& sys, const json&
         }
         return alive && !g_turn_stop.load();
     };
-    std::string full = ENGINE.generate(prompt, p, cb);
+    // keep_prefix = o system prompt: se a janela estourar, o corte preserva a
+    // identidade (o modelo nunca "vira o usuário" por perder o começo do prompt)
+    std::string full = ENGINE.generate(prompt, p, cb, nullptr, sys);
     for (auto& pr : ts.flush()) {
         if (pr.second) { reason += pr.first; alive = hp.sse({{"type", "reasoning"}, {"text", pr.first}}); }
         else emit_text(pr.first);
@@ -4604,7 +4657,7 @@ static bool maybe_compact(HttpHelper* hp, Session* s, bool use_provider,
         out = trim(c2.text);
     } else {
         std::string prompt = ENGINE.apply_chat_template(req, true);
-        out = trim(ENGINE.generate(prompt, cp, nullptr));
+        out = trim(ENGINE.generate(prompt, cp, nullptr, sys));
     }
     if (out.size() < 40 || out.size() > 8000 || out.find("## Objetivo") == std::string::npos)
         return false;
@@ -4612,6 +4665,7 @@ static bool maybe_compact(HttpHelper* hp, Session* s, bool use_provider,
     json kept = json::array();
     for (int i = n - (int)keep; i < n; i++) kept.push_back(s->messages[i]);
     json sum_msg{{"role", "user"},
+                 {"harness", true},
                  {"content", std::string("[RESUMO DA CONVERSA — contexto compactado automaticamente; "
                                           "bloco do HARNESS, não fala do usuário]\n<summary>\n") +
                               out + "\n</summary>"}};
@@ -4880,6 +4934,8 @@ static void sse_turn(HttpHelper& hp, HttpReq& req, const json& b, bool is_step) 
             }
         }
 
+        // guarda de papel: nada que pareça fala do usuário entra no histórico
+        text = sanitize_assistant(text);
         json am = json{{"role", "assistant"}, {"content", text}};
         if (use_provider) am["model"] = PV.name + " · " + PM.id;
         s->messages.push_back(am);
@@ -4895,7 +4951,7 @@ static void sse_turn(HttpHelper& hp, HttpReq& req, const json& b, bool is_step) 
                 for (auto& sk : SKILLS) if (sk.id == id) found = &sk;
             }
             if (!found) continue;
-            s->messages.push_back(json{{"role", "user"}, {"content", skill_message(*found)}});
+            s->messages.push_back(json{{"role", "user"}, {"harness", true}, {"content", skill_message(*found)}});
             loaded_any = true;
         }
         if (loaded_any) { SESS->save(*s); continue; }
@@ -4937,7 +4993,7 @@ static void sse_turn(HttpHelper& hp, HttpReq& req, const json& b, bool is_step) 
                 results.push_back(r);
                 hp.sse(r);
             }
-            s->messages.push_back(json{{"role", "user"}, {"content", tool_message(results, s->cwd)}});
+            s->messages.push_back(json{{"role", "user"}, {"harness", true}, {"content", tool_message(results, s->cwd)}});
             SESS->save(*s);
             continue;
         }
@@ -5292,7 +5348,7 @@ static void handle_conn(int sock) {
                     hp.sse({{"type","denied"},{"commands", p["commands"]}});
                 }
                 s->pending = nullptr;
-                s->messages.push_back(json{{"role","user"},{"content", tool_message(results, s->cwd)}});
+                s->messages.push_back(json{{"role","user"},{"harness", true},{"content", tool_message(results, s->cwd)}});
                 SESS->save(*s);
                 // v1.0.1 — mesma blindagem de exceção do /api/chat
                 try {

@@ -30,6 +30,20 @@
 - **LOL-Mode grátis** — roteamento por tarefa com provedores gratuitos (Gemini Flash / NIM / Hydrogen com fallback).
 - **Wallpapers + paleta por visão** — envia PNG do aparelho ou pra nuvem pessoal (`~/Axion/wallpapers`); o modelo de visão extrai uma paleta de 6 cores do wallpaper.
 
+## Começando (Windows)
+
+Agora tem **Axion for Windows** — sem Termux. O motor (axiond + llama.cpp) roda
+num WSL2 que o instalador configura sozinho; a janela é nativa do Windows.
+
+```powershell
+# PowerShell como administrador, dentro da pasta axion-windows
+Set-ExecutionPolicy -Scope Process Bypass -Force
+.\install.ps1 -User seuNome
+```
+
+Depois: dois cliques no atalho **Axion**. Detalhes em `axion-windows/README.md`.
+O ZIP pronto sai no artifact **Axion-Windows** do GitHub Actions.
+
 ## Começando (Termux, Android)
 
 ```bash

@@ -125,6 +125,16 @@ function SidebarBody(p: SidebarProps & { scope: string }) {
         <Icon name="terminal" size={18} />
         /term — terminal livre
       </a>
+      <a
+        href="https://github.com/SuXD-Dev/Axion/releases"
+        target="_blank"
+        rel="noreferrer"
+        className="nav-item text-[13px]"
+        title="Baixar o Axion for Windows (instalador de um clique)"
+      >
+        <Icon name="download" size={18} />
+        Baixar para Windows
+      </a>
       <button
         type="button"
         onClick={p.onMemories}

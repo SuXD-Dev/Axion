@@ -30,6 +30,11 @@ export function isHarness(content: string): boolean {
   );
 }
 
+/** v1.0.2: o axiond marca as injeções com harness:true — filtra por campo E por prefixo. */
+export function isHarnessMsg(m: Msg): boolean {
+  return m.role === "user" && (m.harness === true || isHarness(m.content));
+}
+
 export interface Source {
   title: string;
   url: string;
@@ -49,6 +54,8 @@ export interface Msg {
   sources?: Source[];
   usage?: Usage;
   model?: string;
+  /** v1.0.2 do axiond: injeção do HARNESS (não é fala do usuário) */
+  harness?: boolean;
 }
 export type TLine = { cls: "t-cmd" | "t-out" | "t-err" | "t-ok" | "t-sys"; text?: string };
 export type ChatMode = "chat" | "code" | "lol";
@@ -299,7 +306,7 @@ export function useAxionChat() {
         // mensagens do HARNESS não viram bolha: saída de terminal (o axiond grava
         // "[SAÍDA DO TERMINAL — rodou em …" — SEM o ']' que o filtro antigo exigia
         // e nunca casava), skill carregada, resumo de compactação e busca web legada.
-        setMsgs(s.messages?.filter((m) => !(m.role === "user" && isHarness(m.content))) || []);
+        setMsgs(s.messages?.filter((m) => !isHarnessMsg(m)) || []);
         if (s.pending?.commands) setPending(s.pending);
         afterPaint(() => scrollDown(true));
       } catch (e) {

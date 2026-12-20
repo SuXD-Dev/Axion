@@ -37,6 +37,8 @@ export interface Sess {
 export interface Msg {
   role: string;
   content: string;
+  /** v1.0.2 do axiond: mensagem injetada pelo HARNESS (não é fala do usuário) */
+  harness?: boolean;
 }
 
 export async function api<T = unknown>(

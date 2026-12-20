@@ -140,11 +140,12 @@ MODEL_FILE="${AXION_MODEL_FILE:-qwen2.5-1.5b-instruct-q4_k_m.gguf}"
 MODEL_MIN_BYTES="${AXION_MODEL_MIN_BYTES:-900000000}"   # sane p/ Q4 de 1.5B; suba ao trocar
 MODEL="$AXION_DIR/models/$MODEL_FILE"       # resolvido AQUI — o --run também usa
 SRC_DIR="$(cd "$(dirname "$0")" && pwd)"    # pasta onde o start.sh mora
-RUN_ONLY=0; WANT_TUNNEL=0; STOP=0; USER_CMD=""; APP_ONLY=0
+RUN_ONLY=0; WANT_TUNNEL=0; STOP=0; USER_CMD=""; APP_ONLY=0; SETUP_ONLY=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --run) RUN_ONLY=1 ;;
+    --setup) SETUP_ONLY=1 ;;   # prepara tudo e sai (instalador do Windows)
     --app) APP_ONLY=1 ;;
     --tunnel) WANT_TUNNEL=1 ;;
     --stop) STOP=1 ;;
@@ -428,6 +429,13 @@ fi
     warn "sem usuários — API aberta na rede. crie: bash COLD.sh --add-user seu-nome"
   fi
   ok "diretório $AXION_DIR pronto"
+fi
+
+# --setup: prepara tudo (deps, site, modelo) e sai — o instalador do Windows
+# chama isto antes de subir o servidor em background.
+if [ "$SETUP_ONLY" = "1" ]; then
+  ok "setup concluído — rode: bash start.sh --run"
+  exit 0
 fi
 
 # ------------------------------- run --------------------------------------
