@@ -362,6 +362,37 @@ function GlassSliders() {
       >
         <Switch checked={adv.manual} onChange={(v) => patch({ manual: v })} label="Ajustar o vidro na mão" />
       </Field>
+      <Field label="Preset" hint="começa de um ponto pronto e ajuste os sliders depois">
+        <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Preset do vidro">
+          {([
+            ["clear", "Clear"],
+            ["frosted", "Frosted"],
+            ["tinted", "Tinted"],
+            ["chromatic", "Chromatic"],
+          ] as const).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="radio"
+              aria-checked={adv.preset === id}
+              className="mode-chip"
+              style={adv.preset === id ? { background: "var(--c-primary)", color: "var(--c-onPrimary)", borderColor: "var(--c-primary)" } : undefined}
+              onClick={() => {
+                const base: GlassAdv = { ...GLASS_ADV_DEFAULT, manual: true, preset: id };
+                if (id === "clear") Object.assign(base, { blur: 10, refract: 0.5, depth: true, rim: 1.4, disp: 0, sat: 1.25, bright: 1.06, noise: 0.05, tint: "" });
+                if (id === "frosted") Object.assign(base, { blur: 30, refract: 0, depth: false, rim: 0.7, disp: 0, sat: 1.1, bright: 1.02, noise: 0.18, tint: "" });
+                if (id === "tinted") Object.assign(base, { blur: 22, refract: 0.8, depth: true, rim: 1.1, disp: 0, sat: 1.5, bright: 1.03, noise: 0.1, tint: "#4da3ff" });
+                if (id === "chromatic") Object.assign(base, { blur: 18, refract: 1.6, depth: true, rim: 1.5, disp: 0.35, sat: 1.7, bright: 1.05, noise: 0.08, tint: "" });
+                saveGlassAdv(base);
+                applyGlassAdv();
+                setAdv(loadGlassAdv());
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </Field>
       {adv.manual && (
         <>
           <AdvSlider
@@ -427,6 +458,30 @@ function GlassSliders() {
             fmt={(v) => `${Math.round(v * 100)}%`}
             onChange={(v) => patch({ bright: v })}
           />
+          <AdvSlider
+            label="Ruído"
+            hint="grão fino que mata o banding do vidro (0 = liso)"
+            value={adv.noise}
+            min={0}
+            max={1}
+            step={0.05}
+            fmt={(v) => `${Math.round(v * 100)}%`}
+            onChange={(v) => patch({ noise: v })}
+          />
+          <Field label="Tint" hint="cor do vidro (hex). Vazio = cor da paleta">
+            <input
+              type="color"
+              className="input w-[64px] p-1"
+              value={adv.tint || "#4da3ff"}
+              aria-label="Cor do tint"
+              onChange={(e) => patch({ tint: e.target.value })}
+            />
+            {adv.tint && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => patch({ tint: "" })}>
+                limpar
+              </button>
+            )}
+          </Field>
           <button
             type="button"
             className="btn btn-ghost btn-sm self-start"

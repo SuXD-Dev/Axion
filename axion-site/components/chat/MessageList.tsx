@@ -16,6 +16,7 @@ import { parseA2uiSegments } from "@/lib/a2ui";
 import type { Msg, Source } from "@/lib/chat/useAxionChat";
 import { useTheme } from "@/lib/theme/ThemeProvider";
 import { Greeting, type Chip } from "./Greeting";
+import { GeminiGreeting } from "./GeminiGreeting";
 import { RevealText } from "./RevealText";
 import { TypingIndicator } from "./TypingIndicator";
 
@@ -183,7 +184,11 @@ export function MessageList({
                   : { opacity: 0, transition: { duration: 0.08 } }
               }
             >
-              <Greeting onPick={onPickChip} onDemoCard={onDemoCard} />
+              {useTheme().prefs.palette === "gemini" ? (
+                <GeminiGreeting />
+              ) : (
+                <Greeting onPick={onPickChip} onDemoCard={onDemoCard} />
+              )}
             </motion.div>
           )}
         </AnimatePresence>

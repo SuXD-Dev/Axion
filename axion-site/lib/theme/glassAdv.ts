@@ -28,6 +28,12 @@ export interface GlassAdv {
   sat: number;
   /** luminosidade do fundo atrás do vidro */
   bright: number;
+  /** v1.1 — preset do vidro (custom = os sliders mandam) */
+  preset: "custom" | "clear" | "frosted" | "tinted" | "chromatic";
+  /** v1.1 — cor do tint (hex) — vazio = tint da paleta */
+  tint: string;
+  /** v1.1 — ruído/grão (0 = off; 0.35 = visível) */
+  noise: number;
 }
 
 export const GLASS_ADV_DEFAULT: GlassAdv = {
@@ -39,6 +45,9 @@ export const GLASS_ADV_DEFAULT: GlassAdv = {
   disp: 0,
   sat: 1.5,
   bright: 1.04,
+  preset: "custom",
+  tint: "",
+  noise: 0.12,
 };
 
 const num = (v: unknown, lo: number, hi: number, d: number) =>
@@ -60,6 +69,9 @@ export function loadGlassAdv(): GlassAdv {
       disp: num(j.disp, 0, 1, GLASS_ADV_DEFAULT.disp),
       sat: num(j.sat, 0.5, 2, GLASS_ADV_DEFAULT.sat),
       bright: num(j.bright, 0.8, 1.3, GLASS_ADV_DEFAULT.bright),
+      preset: j.preset === "clear" || j.preset === "frosted" || j.preset === "tinted" || j.preset === "chromatic" ? j.preset : "custom",
+      tint: typeof j.tint === "string" && /^#[0-9a-f]{6}$/i.test(j.tint) ? j.tint : "",
+      noise: num(j.noise, 0, 1, GLASS_ADV_DEFAULT.noise),
     };
   } catch {
     /* storage bloqueado: automático */
@@ -85,7 +97,7 @@ export function applyGlassAdv(): void {
   const a = loadGlassAdv();
   const root = document.documentElement;
   if (!a.manual) {
-    for (const v of ["--glass-blur-man", "--glass-sat", "--glass-bright", "--rim-mult", "--ax-refract", "--ax-depth", "--ax-disp"])
+    for (const v of ["--glass-blur-man", "--glass-sat", "--glass-bright", "--rim-mult", "--ax-refract", "--ax-depth", "--ax-disp", "--glass-noise", "--glass-tint-man"])
       root.style.removeProperty(v);
     return;
   }
@@ -96,4 +108,7 @@ export function applyGlassAdv(): void {
   root.style.setProperty("--ax-refract", String(a.refract));
   root.style.setProperty("--ax-depth", a.depth ? "1" : "0");
   root.style.setProperty("--ax-disp", String(a.disp));
+  root.style.setProperty("--glass-noise", String(a.noise));
+  if (a.tint) root.style.setProperty("--glass-tint-man", a.tint + "26");
+  else root.style.removeProperty("--glass-tint-man");
 }

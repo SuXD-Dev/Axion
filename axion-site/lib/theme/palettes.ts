@@ -1039,6 +1039,9 @@ const ROWS: Row[] = [
   ["b16-zenburn", "Zenburn", "base16", 1, "elnawe",
    ["#383838", "#2b2b2b", "#404040", "#606060", "#595956", "#dcdccc", "#b4b5b3", "#ababa9", "#81bec0", "#14151a", "#eb9ad1", "#e0cf9f", "#729372", "#e0cf9f", "#dca3a3", "#93e0e3"],
    ["#f3f8f8", "#dcedee", "#fcfefe", "#e6efef", "#dce0e0", "#152526", "#526162", "#687475", "#007176", "#ffffff", "#864172", "#896e0f", "#1c7e29", "#c16300", "#bd2d41", "#00787c"]],
+  ["gemini", "Gemini", "Assinatura", 0, "",
+   ["#131314", "#0b0b0c", "#1e1f20", "#28292a", "#3c3d3f", "#e3e3e3", "#c4c7c5", "#747775", "#a8c7fa", "#062e6f", "#00639b", "#d3e3fd", "#66da85", "#ffc25b", "#ff7777", "#69caff"],
+   ["#ffffff", "#f0f4f9", "#ffffff", "#e9eef6", "#c4c7c5", "#1f1f1f", "#444746", "#747775", "#0b57d0", "#ffffff", "#004a77", "#a8c7fa", "#007d3d", "#a15900", "#b3261e", "#00748a"]],
 ];
 
 const toColors = (a: string[]): PaletteColors => {
