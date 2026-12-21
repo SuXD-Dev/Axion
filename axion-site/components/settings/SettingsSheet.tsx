@@ -177,21 +177,23 @@ function General({
       <div className="sec-title t-caps">identidade (AxionAI v1.0)</div>
       <PersonaSection />
       <div className="sec-title t-caps">geração</div>
-      <Field label="Temperatura" hint="0 é fiel e repetitivo · 1.2 é criativo. Vale para o modelo local e para os da nuvem.">
-        <input
-          type="range"
-          className="range"
-          min={0}
-          max={1.2}
-          step={0.05}
-          value={gen.temp}
-          aria-label="Temperatura"
-          onChange={(e) => onGen({ temp: Number(e.target.value) })}
-        />
-        <span className="t-num w-11 text-right" style={{ color: "var(--text)" }}>
-          {gen.temp.toFixed(2)}
-        </span>
+      <Field label="Raciocínio" hint="quanto o modelo pensa antes de responder. O Axion traduz para o campo certo de cada provedor (reasoning_effort, thinking, thinkingLevel…).">
+        <div className="flex gap-1.5" role="radiogroup" aria-label="Nível de raciocínio">
+          {(["low", "medium", "high"] as const).map((lv) => (
+            <button key={lv} type="button" role="radio" aria-checked={gen.effort === lv} onClick={() => onGen({ effort: lv })} className="mode-chip"
+              style={gen.effort === lv ? { background: "var(--c-primary)", color: "var(--c-onPrimary)", borderColor: "var(--c-primary)" } : undefined}>
+              {lv === "low" ? "Low" : lv === "medium" ? "Medium" : "High"}
+            </button>
+          ))}
+        </div>
       </Field>
+      <details className="mt-2">
+        <summary className="t-caps cursor-pointer" style={{ color: "var(--mut)" }}>avançado · temperatura</summary>
+        <Field label="Temperatura" hint="0 é fiel e repetitivo · 1.2 é criativo. Vale para o modelo local e para os da nuvem.">
+          <input type="range" className="range" min={0} max={1.2} step={0.05} value={gen.temp} aria-label="Temperatura" onChange={(e) => onGen({ temp: Number(e.target.value) })} />
+          <span className="t-num w-11 text-right" style={{ color: "var(--text)" }}>{gen.temp.toFixed(2)}</span>
+        </Field>
+      </details>
       <Field label="Máximo de tokens" hint="tamanho máximo de cada resposta">
         <input
           type="number"

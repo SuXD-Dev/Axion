@@ -230,7 +230,7 @@ static int getenv_int(const char* k, int dflt) {
 //   5. try/catch: exceção num turno era std::terminate e DERRUBAVA O DAEMON
 //      inteiro (todas as conexões caiam juntas). Agora: evento error+done,
 //      log em ~/Axion/axiond_errors.log, daemon continua vivo.
-static const char* VERSION = "1.0.2";
+static const char* VERSION = "1.1.0";
 struct Config {
     std::string axion_dir;      // ~/Axion (ou AXION_DIR)
     std::string model_path;     // GGUF
@@ -295,6 +295,8 @@ static std::string sha1_hex(const std::string& data) { return mini_sha1::hex(dat
 struct GenParams {
     float temp = 0.7f;
     int max_tokens = 1024;
+    // v1.1 — nível de raciocínio unificado ("" = não mexer; low|medium|high).
+    std::string effort;
     // imagens anexas à ÚLTIMA mensagem do usuário (mime, base64) — vision/paleta.
     // O motor local ignora; os adapters de provedor que suportam visão usam.
     std::vector<std::pair<std::string, std::string>> imgs;
@@ -2232,6 +2234,7 @@ static const Preset PRESETS[] = {
     {"deepseek",   "DeepSeek",       "openai",    "https://api.deepseek.com/v1",                    "https://platform.deepseek.com/api_keys",             "paga por uso",                          ""},
     {"mistral",    "Mistral",        "openai",    "https://api.mistral.ai/v1",                      "https://console.mistral.ai/api-keys",                "paga por uso",                          ""},
     {"groq",       "Groq",           "openai",    "https://api.groq.com/openai/v1",                 "https://console.groq.com/keys",                      "rápido, tem faixa grátis",              ""},
+    {"diskllm",    "DiskLLM local",  "openai",    "http://127.0.0.1:8080/v1",                      "https://github.com/sam-embedded/DiskLLM",            "IA pesada no Termux — pesos/KV em disco (docs)", ""},
     {"custom",     "Customizado",    "openai",    "",                                               "",                                                    "qualquer API OpenAI-compatible",        ""},
 };
 
@@ -2908,8 +2911,13 @@ static bool gw_chat(const Provider& pv, const ProvModel& pm, const std::string& 
         if (!sys_txt.empty()) body["system"] = sys_txt;
         if (c.think) {                                  // thinking exige orçamento ≥1024 < max_tokens
             int budget = std::max(1024, p.max_tokens / 2);
+            if (p.effort == "low") budget = 2048;
+            else if (p.effort == "high") budget = 12288;
+            else if (p.effort == "medium") budget = 6144;
+            budget = std::min(budget, 32768);
             body["thinking"] = {{"type", "enabled"}, {"budget_tokens", budget}};
             body["max_tokens"] = budget + p.max_tokens;
+            if (!p.effort.empty()) body["output_config"] = {{"effort", p.effort}};
         } else {
             body["temperature"] = p.temp;
         }
@@ -2964,7 +2972,10 @@ static bool gw_chat(const Provider& pv, const ProvModel& pm, const std::string& 
                     break;
                 }
         json gen = {{"temperature", p.temp}, {"maxOutputTokens", p.max_tokens + (c.think ? 1024 : 0)}};
-        if (c.think) gen["thinkingConfig"] = {{"includeThoughts", true}};
+        if (c.think && !p.effort.empty()) {
+            std::string lvl = p.effort == "low" ? "LOW" : p.effort == "high" ? "HIGH" : "MEDIUM";
+            gen["thinkingConfig"] = {{"thinkingLevel", lvl}, {"includeThoughts", true}};
+        } else if (c.think) gen["thinkingConfig"] = {{"includeThoughts", true}};
         else gen["thinkingConfig"] = {{"thinkingBudget", 0}};   // NoThinking REAL (2.5+/3.x: zero pensamento)
         body = {{"contents", contents}, {"generationConfig", gen}};
         if (!sys_txt.empty()) body["systemInstruction"] = {{"parts", json::array({{{"text", sys_txt}}})}};
@@ -3010,7 +3021,7 @@ static bool gw_chat(const Provider& pv, const ProvModel& pm, const std::string& 
         body = {{"model", pm.id}, {"input", input}, {"stream", true}, {"store", false},
                 {"max_output_tokens", p.max_tokens + (c.think ? 1024 : 0)}};
         if (!sys.empty()) body["instructions"] = sys;
-        if (c.think) body["reasoning"] = {{"effort", "medium"}, {"summary", "auto"}};
+        if (c.think) body["reasoning"] = {{"effort", p.effort.empty() ? "medium" : p.effort}, {"summary", "auto"}};
         else body["temperature"] = p.temp;
         handle = [&](const std::string& line) -> bool {
             if (!starts_with(line, "data:")) return c.alive ? c.alive() : true;
@@ -3063,9 +3074,20 @@ static bool gw_chat(const Provider& pv, const ProvModel& pm, const std::string& 
         body = {{"model", pm.id}, {"messages", chat}, {"stream", true},
                 {"temperature", p.temp}, {"max_tokens", p.max_tokens}};
         if (c.think) {
-            if (pv.preset == "zai") body["thinking"] = {{"type", "enabled"}};
-            else if (pv.preset == "nim") body["chat_template_kwargs"] = {{"thinking", true}};
-            else if (pv.preset == "openrouter") body["reasoning"] = {{"enabled", true}};
+            if (pv.preset == "zai") {
+                body["thinking"] = {{"type", "enabled"}};
+                if (!p.effort.empty()) body["reasoning_effort"] = p.effort == "medium" ? "high" : p.effort;
+            } else if (pv.preset == "nim") {
+                body["chat_template_kwargs"] = {{"thinking", true}};
+                if (!p.effort.empty()) body["reasoning_effort"] = p.effort;
+            } else if (pv.preset == "openrouter") {
+                body["reasoning"] = p.effort.empty() ? json{{"enabled", true}} : json{{"effort", p.effort}};
+            } else if (pv.preset == "deepseek") {
+                body["thinking"] = {{"type", "enabled"}};
+                if (!p.effort.empty()) body["reasoning"] = {{"effort", p.effort == "medium" ? "high" : p.effort}};
+            } else if (!p.effort.empty()) {
+                body["reasoning_effort"] = p.effort;
+            }
         } else if (pv.preset == "zai") {
             body["thinking"] = {{"type", "disabled"}};   // GLM 5.x raciocina por padrão
         } else if (pv.preset == "nim") {
@@ -4717,7 +4739,10 @@ static void sse_turn(HttpHelper& hp, HttpReq& req, const json& b, bool is_step) 
     GenParams p;
     p.temp = std::max(0.f, std::min((float)b.value("temp", 0.7), 1.5f));
     p.max_tokens = std::max(64, std::min((int)b.value("max_tokens", 1024), 2048));
+    p.effort = effort;
     bool auto_approve = b.value("auto", false);
+    std::string effort = b.value("effort", "");
+    if (effort != "low" && effort != "medium" && effort != "high") effort.clear();
     g_turn_stop = false;                       // /api/stop é POR TURNO agora
     hp.sse_open();
     // v1.0.1 — o stream nunca fica mudo por cima de 10s (busca web, provedor lento,

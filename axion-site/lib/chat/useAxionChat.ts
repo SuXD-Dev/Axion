@@ -119,9 +119,11 @@ export interface GenPrefs {
   think: boolean;
   /** V1.0: NoThinking — modo avançado que responde SEM raciocínio (força think:false) */
   noThink: boolean;
+  /** v1.1: nível de raciocínio unificado (Low/Medium/High) — o daemon traduz por provedor */
+  effort: "low" | "medium" | "high";
 }
 const GEN_KEY = "ax_gen";
-export const GEN_DEFAULT: GenPrefs = { temp: 0.7, maxTok: 1024, auto: false, model: "auto", web: true, think: false, noThink: false };
+export const GEN_DEFAULT: GenPrefs = { temp: 0.7, maxTok: 1024, auto: false, model: "auto", web: true, think: false, noThink: false, effort: "medium" };
 
 /** preferências de geração salvas (caem no padrão campo a campo se estiverem inválidas) */
 function loadGen(): GenPrefs {
@@ -137,6 +139,7 @@ function loadGen(): GenPrefs {
       web: j.web !== false,
       think: j.think === true,
       noThink: j.noThink === true,
+      effort: j.effort === "low" || j.effort === "high" ? j.effort : "medium",
     };
   } catch {
     return { ...GEN_DEFAULT };
@@ -511,6 +514,7 @@ export function useAxionChat() {
         content,
         mode,
         temp: gen.temp,
+        effort: gen.effort,
         max_tokens: gen.maxTok,
         auto: gen.auto,
         model: gen.model,

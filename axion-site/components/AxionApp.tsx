@@ -11,7 +11,7 @@ import { MotionConfig, motion } from "motion/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AtomLogo } from "@/components/AtomLogo";
 import Gate from "@/components/Gate";
-import { AsciiWaves } from "@/components/chat/AsciiWaves";
+import { AsciiAtom } from "@/components/chat/AsciiAtom";
 import { CodeLog } from "@/components/chat/CodeLog";
 import { Composer } from "@/components/chat/Composer";
 import { LolFx } from "@/components/chat/LolFx";
@@ -136,7 +136,7 @@ function Shell() {
     <div className="chat-scope relative flex h-[100dvh] w-full overflow-hidden">
       <Wallpaper />
       {/* modo Code: o fundo vira ondas ASCII animadas (estilo Claude Desktop) */}
-      {chat.mode === "code" && <AsciiWaves color="var(--c-primary)" />}
+      {chat.mode === "code" && <AsciiAtom color="var(--c-primary)" />}
       {/* modo LOL: emojis de risada sobem + matiz levemente alterado */}
       <LolFx on={chat.mode === "lol"} />
       <LolAttr on={chat.mode === "lol"} />

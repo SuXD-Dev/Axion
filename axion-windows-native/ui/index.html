@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Axion</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 15px/1.5 system-ui, sans-serif;
+    background: radial-gradient(1200px 700px at 20% 0%, #16305a 0%, #0a0d14 55%, #05070c 100%); color: #eaf1ff; }
+  .card { width: min(520px, 92vw); padding: 34px 30px; border-radius: 28px;
+    background: linear-gradient(160deg, rgba(255,255,255,.10), rgba(255,255,255,.03));
+    border: 1px solid rgba(255,255,255,.12); box-shadow: 0 30px 80px -20px #000c, inset 0 1px 0 rgba(255,255,255,.25);
+    backdrop-filter: blur(26px) saturate(1.5); }
+  h1 { margin: 0 0 6px; font-size: 30px; letter-spacing: -.5px; }
+  p { margin: 0 0 18px; color: #9fb0cc; }
+  label { display: block; font-size: 12px; color: #8fa3cf; margin: 12px 0 6px; text-transform: uppercase; letter-spacing: .08em; }
+  input, select { width: 100%; padding: 11px 13px; border-radius: 12px; border: 1px solid rgba(255,255,255,.14);
+    background: rgba(5,9,20,.55); color: #eaf1ff; font: inherit; outline: none; }
+  input:focus { border-color: #4da3ff; box-shadow: 0 0 0 3px rgba(77,163,255,.2); }
+  button { margin-top: 18px; width: 100%; padding: 12px; border: 0; border-radius: 999px; font: inherit; font-weight: 700;
+    color: #04101f; background: linear-gradient(135deg, #7cc4ff, #4da3ff 45%, #b48fff); cursor: pointer; }
+  button:disabled { opacity: .55; cursor: wait; }
+  .status { margin-top: 14px; font-size: 12.5px; color: #8fa3cf; min-height: 18px; }
+  .ok { color: #66da85; } .bad { color: #ff7777; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>Axion</h1>
+    <p>IA pessoal no seu Windows. O motor roda no WSL2; esta janela é nativa.</p>
+    <label for="url">Endereço do axiond</label>
+    <input id="url" placeholder="http://127.0.0.1:3001" />
+    <label for="distro">Distro WSL</label>
+    <input id="distro" placeholder="Ubuntu" />
+    <label for="glass">Vidro da janela</label>
+    <select id="glass"><option value="mica">Mica (Windows 11)</option><option value="acrylic">Acrylic</option><option value="blur">Blur</option><option value="none">Sem vidro</option></select>
+    <button id="go">Conectar</button>
+    <div class="status" id="status">carregando…</div>
+  </div>
+<script>
+const { invoke } = window.__TAURI__.core;
+const $ = (id) => document.getElementById(id);
+let cfg = { url: "http://127.0.0.1:3001", distro: "Ubuntu", glass: "mica", start_daemon: true };
+async function boot() {
+  try { cfg = await invoke("get_config"); } catch {}
+  $("url").value = cfg.url; $("distro").value = cfg.distro; $("glass").value = cfg.glass;
+  const online = await invoke("probe", { url: cfg.url });
+  $("status").textContent = online ? "daemon online — entrando…" : "daemon offline — conecte para subir";
+  $("status").className = "status " + (online ? "ok" : "bad");
+  if (online) location.href = cfg.url;
+}
+$("go").onclick = async () => {
+  cfg.url = $("url").value.trim(); cfg.distro = $("distro").value.trim() || "Ubuntu"; cfg.glass = $("glass").value;
+  $("go").disabled = true; $("status").textContent = "subindo o daemon (primeira vez demora)…"; $("status").className = "status";
+  try { await invoke("set_config", { cfg }); await invoke("wsl_start"); } catch (e) { $("status").textContent = String(e); $("status").className = "status bad"; $("go").disabled = false; return; }
+  for (let i = 0; i < 60; i++) {
+    await new Promise(r => setTimeout(r, 2000));
+    if (await invoke("probe", { url: cfg.url })) { location.href = cfg.url; return; }
+  }
+  $("status").textContent = "ainda subindo — abra o log: axion.ps1 log"; $("status").className = "status bad"; $("go").disabled = false;
+};
+boot();
+</script>
+</body>
+</html>

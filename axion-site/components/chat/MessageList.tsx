@@ -16,6 +16,8 @@ import { parseA2uiSegments } from "@/lib/a2ui";
 import type { Msg, Source } from "@/lib/chat/useAxionChat";
 import { useTheme } from "@/lib/theme/ThemeProvider";
 import { Greeting, type Chip } from "./Greeting";
+import { RevealText } from "./RevealText";
+import { TypingIndicator } from "./TypingIndicator";
 
 const host = (url: string) => {
   try {
@@ -106,12 +108,16 @@ const Row = memo(function Row({
       </div>
       <div className="bubble-a msg-anim-a min-w-0 flex-1 px-4 py-3">
         {m.reasoning && <ReasoningPanel text={m.reasoning} live={!m.done} />}
-        {parseA2uiSegments(m.content).map((seg, j) =>
-          seg.type === "a2ui" ? (
-            <A2uiCard key={j} src={seg.src} done={Boolean(m.done)} onAction={onCardAction} />
-          ) : (
-            <Markdown key={j} src={seg.src} />
-          ),
+        {!m.done ? (
+          <RevealText text={m.content} />
+        ) : (
+          parseA2uiSegments(m.content).map((seg, j) =>
+            seg.type === "a2ui" ? (
+              <A2uiCard key={j} src={seg.src} done={Boolean(m.done)} onAction={onCardAction} />
+            ) : (
+              <Markdown key={j} src={seg.src} />
+            ),
+          )
         )}
         <SourcesCard sources={m.sources || []} />
         <UsageLine msg={m} />
@@ -184,14 +190,7 @@ export function MessageList({
         {msgs.map((m, i) => (
           <Row key={i} m={m} onCardAction={onCardAction} onCopy={onCopy} />
         ))}
-        {waiting && (
-          <div className="flex gap-3 py-2.5">
-            <div className="mt-0.5 shrink-0">
-              <AtomLogo size={32} spin={false} />
-            </div>
-            <span className="caret" />
-          </div>
-        )}
+        {waiting && <TypingIndicator label={msgs[msgs.length - 1]?.reasoning ? "Pensando" : "Escrevendo"} />}
         {errBubble && (
           <div role="alert" className="err-bubble" style={{ animation: "ax-shake .4s ease" }}>
             {errBubble}

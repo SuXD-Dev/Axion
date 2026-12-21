@@ -878,3 +878,20 @@ html[data-vt]::view-transition-new(root) { animation: ax-theme-reveal 0.56s cubi
   }
   .topbar.glass { background: var(--c-surface); }
 }
+
+/* v1.1 — EXPENSIVE MOTION: RevealText, TypingIndicator, átomo ASCII */
+.rv { display: inline-block; animation: ax-reveal .42s cubic-bezier(.2,.8,.2,1) both; animation-delay: calc(min(var(--i,0), 26) * 14ms); will-change: transform, filter, opacity; }
+@keyframes ax-reveal { 0% { opacity:0; transform:translateY(-7px); filter:blur(9px); } 55% { opacity:1; filter:blur(2.5px); } 100% { opacity:1; transform:translateY(0); filter:blur(0); } }
+[data-motion="off"] .rv { animation: none; }
+[data-motion="calm"] .rv { animation-duration: .22s; animation-delay: 0ms; }
+.typing { display:inline-flex; align-items:center; gap:.55rem; min-height:34px; padding:.35rem .9rem; border-radius:999px; background:color-mix(in srgb,var(--c-surface) 72%,transparent); border:1px solid var(--c-border); color:var(--mut); font-size:13.5px; }
+.typing-pen { width:64px; height:18px; overflow:visible; }
+.typing-stroke { fill:none; stroke:var(--c-primary); stroke-width:1.7; stroke-linecap:round; stroke-dasharray:78; stroke-dashoffset:78; animation:ax-pen-write 1.5s cubic-bezier(.45,0,.2,1) infinite; filter:drop-shadow(0 0 6px var(--glow)); }
+.typing-nib { fill:var(--c-primary); animation:ax-nib 1.5s ease-in-out infinite; }
+@keyframes ax-pen-write { 0%{stroke-dashoffset:78;opacity:0} 12%{opacity:1} 62%{stroke-dashoffset:0;opacity:1} 86%{stroke-dashoffset:0;opacity:0} 100%{stroke-dashoffset:78;opacity:0} }
+@keyframes ax-nib { 0%,100%{opacity:.25} 50%{opacity:1} }
+.typing-dots { display:inline-flex; gap:3px; }
+.typing-dots i { width:4px; height:4px; border-radius:50%; background:currentColor; opacity:.35; animation:ax-dot 1.15s ease-in-out infinite; }
+.typing-dots i:nth-child(2){animation-delay:.14s} .typing-dots i:nth-child(3){animation-delay:.28s}
+@keyframes ax-dot { 0%,100%{transform:translateY(0);opacity:.3} 35%{transform:translateY(-3px);opacity:.95} }
+[data-motion="off"] .typing-stroke,[data-motion="off"] .typing-nib,[data-motion="off"] .typing-dots i{animation:none}
