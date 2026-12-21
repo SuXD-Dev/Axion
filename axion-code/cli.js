@@ -12,6 +12,12 @@
 //
 //  Uso:
 //    axioncode                       → REPL interativo
+//    axioncode providers add NOME https://api.x.com/v1 [modelo] [chave]
+//    axioncode providers             → lista endpoints custom
+//    axioncode models                → lista modelos do endpoint atual
+//    axioncode --provider NOME       → usa um provedor cadastrado
+//    axioncode --effort low|medium|high  → nível de raciocínio
+//    axioncode --base-url ... --model ... --api-key ...  → one-off
 //    axioncode "tarefa"              → one-shot (sai no fim)
 //    axioncode --auto                → auto-aprova comandos (perigo!)
 //    axioncode /help                 → slash-commands
@@ -31,7 +37,7 @@ const path = require("path");
 const { execFile } = require("child_process");
 const readline = require("readline");
 
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 const HOME = os.homedir();
 const CFG_DIR = path.join(HOME, ".axioncode");
 const SETTINGS = path.join(CFG_DIR, "settings.json");
@@ -70,6 +76,17 @@ function loadSettings() {
   s.provider.baseUrl = env("AXIONCODE_BASE_URL", s.provider.baseUrl || "http://127.0.0.1:8080");
   s.provider.apiKey = env("AXIONCODE_API_KEY", s.provider.apiKey || env("AXIONCODE_TOKEN", ""));
   s.provider.model = env("AXIONCODE_MODEL", s.provider.model || "");
+  // v0.2 — nível de raciocínio unificado (low|medium|high) e provedores custom
+  s.provider.effort = env("AXIONCODE_EFFORT", s.provider.effort || "");
+  if (!Array.isArray(s.providers)) s.providers = [];
+  const argv = process.argv.slice(2);
+  const pick = (flag) => { const i = argv.indexOf(flag); return i >= 0 && argv[i + 1] ? argv[i + 1] : null; };
+  const e = pick("--effort"); if (e) s.provider.effort = e;
+  const prov = pick("--provider");
+  if (prov) { const p = s.providers.find((x) => x.name === prov); if (p) s.provider = { ...s.provider, ...p }; }
+  const b = pick("--base-url"); if (b) s.provider.baseUrl = b;
+  const m = pick("--model"); if (m) s.provider.model = m;
+  const k = pick("--api-key"); if (k) s.provider.apiKey = k;
   return s;
 }
 const SET = loadSettings();
@@ -252,6 +269,7 @@ function chatLocal(p, sys, history, think, h, resolve, reject) {
     session_id: p.sessionId || "",
     mode: p.mode || "code",
     think,
+    ...(p.effort ? { effort: p.effort } : {}),
     max_tokens: p.maxTokens || 2048,
     persona: p.persona || undefined,
     auto: p.autoApprove === true,
@@ -295,6 +313,7 @@ function chatOpenAI(p, sys, history, think, h, resolve, reject) {
     messages: msgs,
     stream: true,
     temperature: 0.7,
+    ...(p.effort ? { reasoning_effort: p.effort } : {}),
     max_tokens: p.maxTokens || 2048,
     ...(think && p.kind !== "local"
       ? { chat_template_kwargs: { thinking: true } }
@@ -432,12 +451,50 @@ function parseTools(reply) {
 async function main() {
   const argv = process.argv.slice(2).filter((a) => a !== "--auto");
   const cwd = process.cwd();
+
+  // v0.2 — provedores custom (endpoints próprios) e descoberta de modelos
+  if (argv[0] === "providers") {
+    const sub = argv[1];
+    if (sub === "add") {
+      const [name, baseUrl, model, apiKey] = argv.slice(2);
+      if (!name || !baseUrl) { warn("uso: axioncode providers add <nome> <baseUrl> [modelo] [apiKey]"); return; }
+      SET.providers = SET.providers.filter((x) => x.name !== name);
+      SET.providers.push({ name, baseUrl, model: model || "", apiKey: apiKey || "", kind: "openai" });
+      saveJSON(SETTINGS, SET);
+      say(`${C.g}✓${C.x} provedor '${name}' salvo — use: axioncode --provider ${name}`);
+      return;
+    }
+    if (sub === "rm") {
+      SET.providers = SET.providers.filter((x) => x.name !== argv[2]);
+      saveJSON(SETTINGS, SET);
+      say(`${C.g}✓${C.x} removido`);
+      return;
+    }
+    say(`${C.b}provedores custom:${C.x}`);
+    for (const p of SET.providers)
+      say(`  ${p.name} · ${p.baseUrl} · ${p.model || "(padrão)"}${p.apiKey ? " · chave ✓" : ""}`);
+    return;
+  }
+  if (argv[0] === "models") {
+    const base = (SET.provider.baseUrl || "").replace(/\/+$/, "");
+    if (!base) { warn("sem baseUrl — use --base-url ou cadastre: axioncode providers add"); return; }
+    const headers = { "Content-Type": "application/json" };
+    if (SET.provider.apiKey) headers.Authorization = "Bearer " + SET.provider.apiKey;
+    try {
+      const res = await fetch(base + "/models", { headers });
+      const j = await res.json();
+      say(`${C.b}modelos em ${base}:${C.x}`);
+      for (const m of (j.data || []).map((x) => x.id).filter(Boolean)) say(`  ${m}`);
+      say(`${C.dim}use: axioncode --model <id>${C.x}`);
+    } catch (e) { warn("não consegui listar modelos: " + e.message); }
+    return;
+  }
   const oneShot = argv.find((a) => !a.startsWith("/"));
   fs.mkdirSync(CFG_DIR, { recursive: true });
 
   say(`${C.b}${assistant}Code${C.x} ${C.dim}v${VERSION} — AxionAI v1.0 · universal (OpenAI-compatible + Axion local)${C.x}`);
   say(`${C.dim}provedor: ${SET.provider.kind} · modelo: ${SET.provider.model || "(padrão)"} · aprovação: ${SET.auto ? "AUTO (cuidado!)" : "pergunta"} · AXION.md: ${fs.existsSync(path.join(cwd, "AXION.md")) ? "projeto ✓" : fs.existsSync(GLOBAL_AXION_MD) ? "global ✓" : "nenhum"}${C.x}`);
-  say(`${C.dim}/help comandos · /model troca · /plugin lista plugins${C.x}\n`);
+  say(`${C.dim}/help comandos · /model troca · /plugin plugins · providers/models (CLI)${C.x}${SET.provider.effort ? `${C.dim} · raciocínio: ${SET.provider.effort}${C.x}` : ""}\n`);
 
   const commands = loadCommands(cwd);
   let history = [];

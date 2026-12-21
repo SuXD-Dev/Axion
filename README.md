@@ -15,7 +15,7 @@
 | Motor de IA | llama.cpp (GGUF local) **ou** gateway de provedores (NVIDIA NIM, Gemini, OpenAI-compatible, OpenRouter, Z.AI, Anthropic…) |
 | Site | Next.js estático (`output: 'export'`), Liquid Glass, temas, wallpapers |
 | Terminal | bash de verdade no navegador via PTY + xterm.js (`/term`) |
-| CLI | AxionCode CLI — par de programação universal (estilo Claude Code/Codex) |
+| CLI | AxionCode CLI v0.2 — endpoints/providers custom, `models` (descoberta), `--effort low\|medium\|high` |
 
 ## Destaques da V1.0
 
