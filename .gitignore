@@ -12,3 +12,4 @@ models/
 site/
 llama.cpp/
 *.gguf
+research/
