@@ -5835,11 +5835,11 @@ static void handle_conn(int sock) {
         if (req.method == "GET" && req.path == "/api/models/catalog") {
             hp.json_out(json::parse(R"ax([
                 {"id":"gemma-4-E2B-it","engine":"litert","file":"gemma-4-E2B-it.litertlm",
-                 "name":"Gemma 4 E2B (LiteRT)","size_mb":2367,
+                 "name":"Gemma 4 E2B (LiteRT)","size_mb":2482,
                  "url":"https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm",
                  "desc":"O mais rápido no celular: GPU/NPU via LiteRT-LM. 2.3GB, visão e thinking mode."},
                 {"id":"gemma-4-E2B-it-gpu","engine":"litert","file":"gemma-4-E2B-it-gpu.litertlm",
-                 "name":"Gemma 4 E2B GPU (LiteRT)","size_mb":2276,
+                 "name":"Gemma 4 E2B GPU (LiteRT)","size_mb":2387,
                  "url":"https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it-gpu.litertlm",
                  "desc":"Build específica pra GPU (MTP + KV int8): a mais rápida com delegate GPU ativo."},
                 {"id":"qwen2.5-1.5b-instruct","engine":"llama","file":"qwen2.5-1.5b-instruct-q4_k_m.gguf",
