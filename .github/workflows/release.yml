@@ -223,5 +223,7 @@ jobs:
           generate_release_notes: true
           files: |
             rel/Axion-zip/*
+            rel/Axion-linux-x86_64/*
+            rel/Axion-linux-aarch64/*
             rel/native-win64/*
             rel/native-win32/*
