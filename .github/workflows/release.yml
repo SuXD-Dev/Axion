@@ -1,0 +1,105 @@
+name: Release (Axion)
+
+# Release de verdade: roda em TAG v*. Publica na GitHub Release:
+#   · Axion-<tag>.zip          — pacote completo (Termux/WSL2: site estático + scripts + axiond fonte)
+#   · Axion-<tag>-win64-*.exe  — installer NSIS nativo (Tauri, x86_64)
+#   · Axion-<tag>-win64-*.msi
+#   · Axion-<tag>-win32-*.exe  — installer NSIS nativo (i686)
+#   · Axion-<tag>-win32-*.msi
+# As notas são geradas pelo GitHub (commits desde a última tag).
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    name: ZIP completo (Termux/WSL2)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: axion-site/package-lock.json
+      - name: Build do site (export estático)
+        run: |
+          cd axion-site
+          npm ci --no-audit --no-fund
+          npx next build
+          test -f out/index.html
+      - name: ZIP do Axion
+        run: |
+          mkdir -p dist
+          rsync -a --exclude .git --exclude node_modules --exclude axion-site/.next ./ dist/Axion/
+          cd dist && zip -qr "Axion-${GITHUB_REF_NAME}.zip" Axion
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Axion-zip
+          path: dist/*.zip
+          retention-days: 7
+
+  native:
+    name: Windows nativo (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-pc-windows-msvc, label: win64 }
+          - { target: i686-pc-windows-msvc, label: win32 }
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: axion-windows-native/src-tauri
+      - name: Tauri CLI
+        run: npm i -g @tauri-apps/cli@^2
+      - name: Build (${{ matrix.label }})
+        working-directory: axion-windows-native
+        run: tauri build --target ${{ matrix.target }}
+      - name: Renomear installers com a tag
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $tag = "${{ github.ref_name }}"; $lbl = "${{ matrix.label }}"
+          $nsis = "axion-windows-native/src-tauri/target/${{ matrix.target }}/release/bundle/nsis"
+          $msi  = "axion-windows-native/src-tauri/target/${{ matrix.target }}/release/bundle/msi"
+          if (Test-Path $nsis) { Copy-Item "$nsis/*.exe" dist/ }
+          if (Test-Path $msi)  { Copy-Item "$msi/*.msi" dist/ }
+          Get-ChildItem dist | Rename-Item -NewName { "Axion-$tag-$lbl-" + $_.Name }
+          Get-ChildItem dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.label }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publicar Release
+    needs: [package, native]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: rel
+      - name: Criar a GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            rel/Axion-zip/*
+            rel/native-win64/*
+            rel/native-win32/*

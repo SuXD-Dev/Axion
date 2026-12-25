@@ -4679,7 +4679,8 @@ static bool maybe_compact(HttpHelper* hp, Session* s, bool use_provider,
         out = trim(c2.text);
     } else {
         std::string prompt = ENGINE.apply_chat_template(req, true);
-        out = trim(ENGINE.generate(prompt, cp, nullptr, sys));
+        // 5 args: (prompt, params, on_delta, err, keep_prefix) — o sys é o keep_prefix
+        out = trim(ENGINE.generate(prompt, cp, nullptr, nullptr, sys));
     }
     if (out.size() < 40 || out.size() > 8000 || out.find("## Objetivo") == std::string::npos)
         return false;
@@ -4739,10 +4740,10 @@ static void sse_turn(HttpHelper& hp, HttpReq& req, const json& b, bool is_step) 
     GenParams p;
     p.temp = std::max(0.f, std::min((float)b.value("temp", 0.7), 1.5f));
     p.max_tokens = std::max(64, std::min((int)b.value("max_tokens", 1024), 2048));
-    p.effort = effort;
     bool auto_approve = b.value("auto", false);
     std::string effort = b.value("effort", "");
     if (effort != "low" && effort != "medium" && effort != "high") effort.clear();
+    p.effort = effort;
     g_turn_stop = false;                       // /api/stop é POR TURNO agora
     hp.sse_open();
     // v1.0.1 — o stream nunca fica mudo por cima de 10s (busca web, provedor lento,

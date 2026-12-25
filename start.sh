@@ -278,7 +278,7 @@ if [ "$RUN_ONLY" = "0" ]; then
         LINK_LIBS="$LINK_LIBS -l$l"
       fi
     done
-    runv "compile do axiond (C++17, $(uname -m))" "$CXX_BIN" -std=c++17 -O2 -o "$BUILD_DIR/axiond" "$BUILD_DIR/axiond.cpp" \
+    runv "compile do axiond (C++17, $(uname -m))" "$CXX_BIN" -std=c++17 -O2 -Wno-deprecated-declarations -o "$BUILD_DIR/axiond" "$BUILD_DIR/axiond.cpp" \
       -I"$BUILD_DIR/deps" -I"$LLAMA_DIR/include" -I"$LLAMA_DIR/ggml/include" \
       "$LLAMA_DIR/build/bin/libllama.so" "$LLAMA_DIR/build/bin/libggml.so" \
       "$LLAMA_DIR/build/bin/libggml-base.so" "$LLAMA_DIR/build/bin/libggml-cpu.so" \
