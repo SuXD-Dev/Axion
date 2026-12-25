@@ -5,7 +5,7 @@
 
 **Sua IA pessoal rodando no seu próprio celular.** Sem nuvem de terceiros, sem assinatura: um binário C++17 (`axiond`) com llama.cpp embutido que serve um site Next.js e uma API no mesmo origin — projetado e testado num Samsung Galaxy A57 5G via Termux.
 
-- **Versão atual: V1.1.3** — push de tag `v*` publica a Release sozinho: ZIP do Termux + installers do Windows + README da release (destaques escritos pelo GitHub Copilot quando configurado).
+- **Versão atual: V1.2.0** — push de tag `v*` publica a Release sozinho: ZIP do Termux + installers do Windows + README da release (destaques escritos pelo GitHub Copilot quando configurado).
 - TikTok: [[suxd@sm-a576b]](https://www.tiktok.com/@a57_user.suxd) · GitHub: [SuXD-Dev](https://github.com/SuXD-Dev)
 
 ---
@@ -15,9 +15,10 @@
 | Camada | Tecnologia |
 | --- | --- |
 | Servidor | `axiond.cpp` — HTTP próprio em C++17, SSE, PTY real, SQLite (memórias), single binary |
-| Motor de IA | llama.cpp (GGUF local) **ou** gateway de provedores (NVIDIA NIM, Gemini, OpenAI-compatible, OpenRouter, Z.AI, Anthropic…) |
+| Motor de IA | **dois motores**: `.litertlm` (Gemma 4 E2B!) no **LiteRT-LM da Google** com GPU, `.gguf` no llama.cpp — **ou** gateway de provedores (NVIDIA NIM, Gemini, OpenAI-compatible, OpenRouter, Z.AI, Anthropic…) |
 | Raciocínio | `effort` unificado `low\|medium\|high` no `/api/chat`, traduzido por provedor (`reasoning_effort`, `thinkingLevel`, `reasoning.effort`…) |
-| Site | Next.js estático (`output: 'export'`), Liquid Glass configurável (presets Clear/Frosted/Tinted/Chromatic), temas, wallpapers |
+| Site | Next.js estático (`output: 'export'`), Liquid Glass configurável, 13 fontes no seletor, átomo de partículas 3D com raio interativo |
+| Linux | **nativo**: ARM64 (Raspberry Pi, SBCs) e x86_64 — `start.sh` portável (pkg/apt/dnf/pacman/apk) e tar.gz pré-compilado na Release |
 | Windows | app nativo Rust + Tauri 2 (Mica/Acrylic, tray) — build Win64 e Win32 no CI |
 | Terminal | bash de verdade no navegador via PTY + xterm.js (`/term`) |
 | CLI | AxionCode CLI v0.2 — providers custom, descoberta de modelos, `--effort` |
@@ -36,6 +37,11 @@
 - **Wallpapers + paleta por visão** — o modelo de visão lê o wallpaper e cria uma paleta de 6 cores no seletor.
 - **`/welcome` e `/term`** — página pública de boas-vindas e terminal real autenticado no navegador.
 - **Axion for Windows nativo** — installer `.exe`/`.msi` (Win64 e Win32) sai pronto na Release; sem Termux, sem WSL na mão.
+- **LiteRT-LM como engine raiz (v1.2)** — modelos `.litertlm` (Gemma 4 E2B, com visão e thinking mode) rodam no runtime da Google **com GPU**: muito mais rápido que GGUF no mesmo aparelho. O binário faz `dlopen`: sem o runtime, o llama.cpp segue.
+- **Download de modelo DIRETO na UI (v1.2)** — Ajustes → Modelos: catálogo curado (Gemma 4 E2B, Qwen), barra de progresso de verdade e troca com um toque (`/api/models`).
+- **Linux ARM64 + x86_64 (v1.2)** — o mesmo `start.sh` detecta o gerenciador de pacotes; a Release traz `Axion-<tag>-linux-<arch>.tar.gz` com axiond + libs pré-compiladas.
+- **Átomo v2 + raio (v1.2)** — fundo todo em partículas (three.js): clique/tap solta um raio com onda de choque que espalha as partículas; no modo Work o fundo acelera e o raio ganha força.
+- **13 fontes (v1.2)** — o seletor ganhou Sora, Outfit, Plus Jakarta, DM Sans, Work Sans, Rubik, Nunito, IBM Plex Sans e Archivo (todas servidas locais, offline/LAN).
 
 ## Começando (Termux, Android)
 
@@ -66,6 +72,27 @@ Ou do fonte: `git clone` e os mesmos comandos. O start.sh (antes COLD.sh):
 Depois é abrir `http://<ip-do-celular>:<porta>` (ex.: `192.168.1.234:3001`) e entrar com o acesso criado.
 
 > Rebuild do site no aparelho (opcional): `AXION_REBUILD_SITE=1 bash start.sh`
+
+## Começando (Linux — ARM64 e x86_64)
+
+Qualquer distro: o `start.sh` detecta o gerenciador de pacotes (apt/dnf/pacman/apk) e segue o mesmo fluxo do Termux.
+
+```bash
+git clone https://github.com/SuXD-Dev/Axion && cd Axion
+bash start.sh                     # deps + build + modelo + site + sobe
+bash start.sh --add-user SEU-NOME
+```
+
+Ou o pacote pré-compilado da Release (axiond + libllama + liblitert-lm prontos, sem compilar nada):
+
+```bash
+curl -fsSL -o axion.tar.gz \
+  https://github.com/SuXD-Dev/Axion/releases/latest/download/Axion-latest-linux-x86_64.tar.gz
+# (ARM64: troque x86_64 por aarch64)
+mkdir axion && tar xzf axion.tar.gz -C axion && cd axion
+export LD_LIBRARY_PATH="$PWD/lib:$LD_LIBRARY_PATH"
+./axiond --axion-dir ~/Axion --site src/axion-site/out
+```
 
 ## Começando (Windows)
 

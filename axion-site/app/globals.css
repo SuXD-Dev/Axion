@@ -17,6 +17,14 @@
 @font-face { font-family: "Geist Mono"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("/fonts/GeistMono.woff2") format("woff2"); }
 @font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 100 800; font-display: swap; src: url("/fonts/JetBrainsMono.woff2") format("woff2"); }
 @font-face { font-family: "Sora"; font-style: normal; font-weight: 100 800; font-display: swap; src: url("/fonts/Sora.woff2") format("woff2"); }
+@font-face { font-family: "Outfit"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("/fonts/Outfit.woff2") format("woff2"); }
+@font-face { font-family: "Plus Jakarta Sans"; font-style: normal; font-weight: 200 800; font-display: swap; src: url("/fonts/PlusJakartaSans.woff2") format("woff2"); }
+@font-face { font-family: "DM Sans"; font-style: normal; font-weight: 100 1000; font-display: swap; src: url("/fonts/DMSans.woff2") format("woff2"); }
+@font-face { font-family: "Work Sans"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("/fonts/WorkSans.woff2") format("woff2"); }
+@font-face { font-family: "Rubik"; font-style: normal; font-weight: 300 900; font-display: swap; src: url("/fonts/Rubik.woff2") format("woff2"); }
+@font-face { font-family: "Nunito"; font-style: normal; font-weight: 200 1000; font-display: swap; src: url("/fonts/Nunito.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 100 700; font-display: swap; src: url("/fonts/IBMPlexSans.woff2") format("woff2"); }
+@font-face { font-family: "Archivo"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("/fonts/Archivo.woff2") format("woff2"); }
 @font-face { font-family: "Material Symbols Rounded"; font-style: normal; font-weight: 100 700; font-display: block; src: url("/fonts/MaterialSymbolsRounded.woff2") format("woff2"); }
 
 /* ---------- 1. paleta: propriedades tipadas = dão pra interpolar suavemente ---------- */
@@ -821,6 +829,10 @@ html[data-vt]::view-transition-new(root) { animation: ax-theme-reveal 0.56s cubi
   .model-row[aria-checked="true"] { background: color-mix(in srgb, var(--c-primary) 13%, transparent); border-color: color-mix(in srgb, var(--c-primary) 40%, transparent); }
   .cap { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.02em; color: var(--c-text2); border: 1px solid var(--line); }
   .cap--on { color: var(--acc2); border-color: color-mix(in srgb, var(--c-primary) 40%, transparent); background: color-mix(in srgb, var(--c-primary) 12%, transparent); }
+  /* v1.2 — botão de ação pequeno (baixar/usar) nas linhas de modelo */
+  .chip-btn { flex: none; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; color: var(--c-text2); background: color-mix(in srgb, var(--c-surface2) 70%, transparent); border: 1px solid var(--line); cursor: pointer; transition: background 0.16s ease, color 0.16s ease; }
+  .chip-btn:hover { color: var(--acc2); border-color: color-mix(in srgb, var(--c-primary) 40%, transparent); }
+  .chip-btn:disabled { opacity: 0.45; cursor: default; }
   .provider-card { padding: 14px 16px; border-radius: 16px; border: 1px solid var(--line); background: color-mix(in srgb, var(--c-surface) 62%, transparent); }
   .beacon { animation: ax-beacon 2.2s infinite; }
   [data-motion="off"] .beacon, [data-motion="calm"] .beacon { animation: none; }

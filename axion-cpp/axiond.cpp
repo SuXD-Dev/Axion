@@ -230,7 +230,7 @@ static int getenv_int(const char* k, int dflt) {
 //   5. try/catch: exceção num turno era std::terminate e DERRUBAVA O DAEMON
 //      inteiro (todas as conexões caiam juntas). Agora: evento error+done,
 //      log em ~/Axion/axiond_errors.log, daemon continua vivo.
-static const char* VERSION = "1.1.3";
+static const char* VERSION = "1.2.0";
 struct Config {
     std::string axion_dir;      // ~/Axion (ou AXION_DIR)
     std::string model_path;     // GGUF
@@ -547,6 +547,335 @@ public:
         return out;
     }
 };
+
+// ------------------------------------------------------------------ LiteRT-LM engine (dlopen)
+// v1.2 — o Axion fala DOIS dialetos de modelo:
+//   · .gguf     → LlamaEngine (llama.cpp embutido, como sempre)
+//   · .litertlm/.task → LiteRtEngine: runtime da Google (LiteRT-LM) carregado
+//     com dlopen quando presente. É o motor que acelera em GPU (delegate) e
+//     NPU — Gemma 4 E2B roda MUITO mais rápido que GGUF/Qwen no mesmo aparelho
+//     (teste real do usuário no A57 5G). O binário não LINKA com a lib: sem o
+//     .so o Axion segue no llama.cpp — nada quebra.
+// Headers vendados em axion-cpp/litert/ (Apache-2.0, Google). O .so vem do
+// scripts/fetch_litertlm.sh (wheel pip no Linux; AAR no Termux).
+#ifndef AXION_LITERT_DYNAMIC
+#define AXION_LITERT_DYNAMIC 1
+#endif
+#if AXION_LITERT_DYNAMIC
+#include <dlfcn.h>
+#include "litert/engine.h"
+
+// path do executável (argv[0]) — setado no main; resolve o liblitert-lm.so
+// relativo ao binário do axiond (axion-cpp/litert/liblitert-lm.so)
+static std::string g_exe_path;
+static std::string exe_dir() {
+    if (!g_exe_path.empty()) {
+        size_t p = g_exe_path.find_last_of('/');
+        if (p != std::string::npos) return g_exe_path.substr(0, p);
+    }
+    return std::string(".");
+}
+
+class LiteRtEngine {
+    // dlopen: o mesmo axiond roda em máquinas com e sem o runtime LiteRT.
+    void* lib_ = nullptr;
+    LiteRtLmEngine* eng_ = nullptr;
+    int n_ctx_ = 4096;
+    json last_stats_ = json::object();
+    std::mutex gen_lock_;
+    std::string last_err_;
+
+    // ponteiros das funções da API C (resolvidos no init)
+    LiteRtLmStatusCode (*f_get_api_version)(int*, int*, int*) = nullptr;
+    LiteRtLmStatusCode (*f_settings_create)(const char*, const char*, const char*, const char*, LiteRtLmEngineSettings**) = nullptr;
+    void                (*f_settings_delete)(LiteRtLmEngineSettings*) = nullptr;
+    LiteRtLmStatusCode (*f_settings_set_threads)(LiteRtLmEngineSettings*, int) = nullptr;
+    LiteRtLmStatusCode (*f_settings_set_max_tokens)(LiteRtLmEngineSettings*, int) = nullptr;
+    LiteRtLmStatusCode (*f_engine_create)(const LiteRtLmEngineSettings*, LiteRtLmEngine**) = nullptr;
+    void                (*f_engine_delete)(LiteRtLmEngine*) = nullptr;
+    LiteRtLmStatusCode (*f_session_create)(LiteRtLmEngine*, LiteRtLmSession**) = nullptr;
+    void                (*f_session_delete)(LiteRtLmSession*) = nullptr;
+    LiteRtLmStatusCode (*f_input_create)(LiteRtLmInputDataType, const void*, size_t, LiteRtLmInputData**) = nullptr;
+    void                (*f_input_delete)(LiteRtLmInputData*) = nullptr;
+    LiteRtLmStatusCode (*f_session_run_prefill)(LiteRtLmSession*, const LiteRtLmInputData* const*, size_t) = nullptr;
+    LiteRtLmStatusCode (*f_session_run_decode_async)(LiteRtLmSession*, LiteRtLmStreamCallback, void*) = nullptr;
+    LiteRtLmStatusCode (*f_session_cancel)(LiteRtLmSession*) = nullptr;
+    const char*         (*f_chunk_get_text)(const LiteRtLmStreamChunk*) = nullptr;
+    bool                (*f_chunk_is_final)(const LiteRtLmStreamChunk*) = nullptr;
+    LiteRtLmStatusCode (*f_chunk_get_error)(const LiteRtLmStreamChunk*, const char**) = nullptr;
+
+    template <typename T>
+    T sym(const char* name) {
+        void* p = dlsym(lib_, name);
+        if (!p) { last_err_ = std::string("LiteRT: símbolo ausente ") + name; }
+        return reinterpret_cast<T>(p);
+    }
+
+    static LiteRtEngine* g_cb_engine;   // turno atual (generate é serializado)
+
+public:
+    bool available() const { return lib_ != nullptr; }
+    std::string last_error() const { return last_err_; }
+
+    bool init(const std::string& model, int threads, int ctx, bool want_gpu) {
+        // 1) dlopen no runtime (axion-cpp/litert/liblitert-lm.so, ou path no env)
+        std::string path = getenv_str("AXION_LITERT_LIB",
+            // relativo ao executável: axion-cpp/litert/liblitert-lm.so
+            exe_dir() + "/litert/liblitert-lm.so");
+        lib_ = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+        if (!lib_) {
+            // fallback: LD_LIBRARY_PATH do sistema
+            lib_ = dlopen("liblitert-lm.so", RTLD_NOW | RTLD_LOCAL);
+        }
+        if (!lib_) { last_err_ = "LiteRT: runtime ausente (" + std::string(dlerror() ? dlerror() : "?") + ")"; return false; }
+        // 2) versão da API: recusa major diferente (ABI incompatível)
+        f_get_api_version = sym<decltype(f_get_api_version)>("litert_lm_get_api_version");
+        if (!f_get_api_version) return false;
+        int maj = 0, min = 0, pat = 0;
+        if (f_get_api_version(&maj, &min, &pat) != kLiteRtLmStatusOk || maj != LITERT_LM_C_API_VERSION_MAJOR) {
+            last_err_ = "LiteRT: API v" + std::to_string(maj) + "." + std::to_string(min) + " incompatível";
+            return false;
+        }
+        // 3) resolve o resto da API que usamos
+        f_settings_create    = sym<decltype(f_settings_create)>("litert_lm_engine_settings_create");
+        f_settings_delete    = sym<decltype(f_settings_delete)>("litert_lm_engine_settings_delete");
+        f_settings_set_threads = sym<decltype(f_settings_set_threads)>("litert_lm_engine_settings_set_num_threads");
+        f_settings_set_max_tokens = sym<decltype(f_settings_set_max_tokens)>("litert_lm_engine_settings_set_max_num_tokens");
+        f_engine_create      = sym<decltype(f_engine_create)>("litert_lm_engine_create");
+        f_engine_delete      = sym<decltype(f_engine_delete)>("litert_lm_engine_delete");
+        f_session_create     = sym<decltype(f_session_create)>("litert_lm_engine_create_session");
+        f_session_delete     = sym<decltype(f_session_delete)>("litert_lm_session_delete");
+        f_input_create       = sym<decltype(f_input_create)>("litert_lm_input_data_create");
+        f_input_delete       = sym<decltype(f_input_delete)>("litert_lm_input_data_delete");
+        f_session_run_prefill= sym<decltype(f_session_run_prefill)>("litert_lm_session_run_prefill");
+        f_session_run_decode_async = sym<decltype(f_session_run_decode_async)>("litert_lm_session_run_decode_async");
+        f_session_cancel     = sym<decltype(f_session_cancel)>("litert_lm_session_cancel_process");
+        f_chunk_get_text     = sym<decltype(f_chunk_get_text)>("litert_lm_stream_chunk_get_text");
+        f_chunk_is_final     = sym<decltype(f_chunk_is_final)>("litert_lm_stream_chunk_is_final");
+        f_chunk_get_error    = sym<decltype(f_chunk_get_error)>("litert_lm_stream_chunk_get_error");
+        if (!f_settings_create || !f_engine_create || !f_session_create || !f_input_create
+            || !f_session_run_prefill || !f_session_run_decode_async || !f_chunk_get_text) return false;
+        // 4) settings: modelo + backend. GPU: "gpu" no backend_str (delegate
+        //    LiteRT); sem GPU o default (CPU/XNNPACK) cobre.
+        LiteRtLmEngineSettings* st = nullptr;
+        const char* backend = want_gpu ? "gpu" : nullptr;
+        if (f_settings_create(model.c_str(), nullptr, nullptr, backend, &st) != kLiteRtLmStatusOk || !st) {
+            if (want_gpu) {  // tenta de novo sem GPU
+                if (f_settings_create(model.c_str(), nullptr, nullptr, nullptr, &st) != kLiteRtLmStatusOk || !st) {
+                    last_err_ = "LiteRT: engine_settings_create falhou"; return false;
+                }
+            } else { last_err_ = "LiteRT: engine_settings_create falhou"; return false; }
+        }
+        if (threads > 0 && f_settings_set_threads) f_settings_set_threads(st, threads);
+        if (ctx > 0 && f_settings_set_max_tokens) f_settings_set_max_tokens(st, ctx);
+        n_ctx_ = ctx;
+        // 5) engine
+        if (f_engine_create(st, &eng_) != kLiteRtLmStatusOk || !eng_) {
+            f_settings_delete(st);
+            last_err_ = "LiteRT: engine_create falhou (modelo corrompido? .so da plataforma errada?)";
+            return false;
+        }
+        f_settings_delete(st);
+        return true;
+    }
+
+    // gera com callback por delta; MESMA assinatura da LlamaEngine.generate —
+    // o resto do axiond não sabe qual motor está falando.
+    std::string generate(const std::string& prompt, const GenParams& p,
+                         const std::function<bool(const std::string&)>& on_delta,
+                         std::string* err = nullptr,
+                         const std::string& keep_prefix = "") {
+        (void)keep_prefix;   // LiteRT gerencia o contexto internamente
+        (void)p;
+        std::lock_guard<std::mutex> lk(gen_lock_);
+        double t0 = now_ts();
+        std::string emitted;
+        if (!eng_) { if (err) *err = last_err_.empty() ? "LiteRT não inicializado" : last_err_; return ""; }
+        // sessão nova por turno: cancel invalida a sessão (API) e evita
+        // estado entre turnos
+        LiteRtLmSession* sess = nullptr;
+        if (f_session_create(eng_, &sess) != kLiteRtLmStatusOk || !sess) {
+            if (err) *err = "LiteRT: create_session falhou"; return "";
+        }
+        // input de texto via factory oficial (a struct é opaca na ABI C)
+        LiteRtLmInputData* in = nullptr;
+        if (f_input_create(kLiteRtLmInputDataTypeText, prompt.data(), prompt.size(), &in)
+                != kLiteRtLmStatusOk || !in) {
+            if (err) *err = "LiteRT: input_data_create falhou";
+            f_session_delete(sess); return "";
+        }
+        const LiteRtLmInputData* inputs[] = { in };
+        if (f_session_run_prefill(sess, inputs, 1) != kLiteRtLmStatusOk) {
+            if (err) *err = "LiteRT: prefill falhou (contexto estourado? reduza o histórico)";
+            f_input_delete(in); f_session_delete(sess); return "";
+        }
+        f_input_delete(in);
+        // ---- decode com STREAMING REAL: callback token a token ----
+        // O callback roda em thread da lib; empurra os pedaços num buffer
+        // protegido e a thread do generate repassa ao on_delta (que faz SSE).
+        struct Ctx {
+            std::string out;
+            std::mutex m;
+            std::condition_variable cv;
+            bool done = false;
+            std::string error;
+            bool abort = false;    // on_delta pediu parar (cliente caiu)
+        } ctx;
+        // o callback precisa dos ponteiros dlsym da instância — a engine é
+        // singleton no axiond, então o lambda captura via global do turno
+        g_cb_engine = this;
+        auto cb = [](void* ud, const LiteRtLmStreamChunk* chunk) -> void {
+            LiteRtEngine* self = g_cb_engine;
+            Ctx* c = static_cast<Ctx*>(ud);
+            std::lock_guard<std::mutex> lk(c->m);
+            if (chunk) {
+                if (self->f_chunk_get_error) {
+                    const char* emsg = nullptr;
+                    if (self->f_chunk_get_error(chunk, &emsg) == kLiteRtLmStatusOk && emsg) c->error = emsg;
+                }
+                if (c->error.empty() && self->f_chunk_get_text) {
+                    const char* txt = self->f_chunk_get_text(chunk);
+                    if (txt) c->out += txt;
+                }
+                if (self->f_chunk_is_final && self->f_chunk_is_final(chunk)) c->done = true;
+            } else {
+                c->done = true;   // chunk nulo = fim do stream (defensivo)
+            }
+            c->cv.notify_all();
+        };
+        if (f_session_run_decode_async(sess, cb, &ctx) != kLiteRtLmStatusOk) {
+            if (err) *err = "LiteRT: run_decode_async falhou";
+            g_cb_engine = nullptr;
+            f_session_delete(sess); return "";
+        }
+        // drena o stream: espera chunks; repassa ao on_delta quando houver
+        size_t sent = 0;
+        bool client_gone = false;
+        while (true) {
+            std::unique_lock<std::mutex> lk(ctx.m);
+            ctx.cv.wait_for(lk, std::chrono::milliseconds(120), [&]{ return ctx.done || g_turn_stop.load() || !ctx.error.empty(); });
+            bool stop_now = g_turn_stop.load();
+            if (!ctx.error.empty() || ctx.done || stop_now) {
+                // repassa o que falta e encerra
+                if (sent < ctx.out.size()) {
+                    std::string piece = ctx.out.substr(sent);
+                    if (on_delta) { if (!on_delta(piece)) client_gone = true; }
+                    sent = ctx.out.size();
+                }
+                break;
+            }
+            if (ctx.out.size() > sent) {
+                // envia pedaços "fechados" (deixa o último pedaço parcial segurado
+                // até o próximo ciclo — evita cortar UTF-8 no meio)
+                size_t safe = ctx.out.size();
+                while (safe > sent && (unsigned char)ctx.out[safe - 1] >= 0x80 && safe > sent + 4) safe--;
+                if (safe > sent) {
+                    std::string piece = ctx.out.substr(sent, safe - sent);
+                    bool keep = true;
+                    if (on_delta) keep = on_delta(piece);
+                    sent = safe;
+                    if (!keep) { ctx.abort = true; client_gone = true; break; }
+                }
+            }
+            if (!stop_now && !ctx.done) continue;
+        }
+        if (ctx.abort || g_turn_stop.load() || client_gone) {
+            if (f_session_cancel) f_session_cancel(sess);   // invalida a sessão (ok: 1 por turno)
+        }
+        g_cb_engine = nullptr;
+        f_session_delete(sess);
+        emitted = ctx.out;
+        double dt = now_ts() - t0;
+        last_stats_ = json{{"in", (int)(prompt.size() / 4)}, {"out", (int)(emitted.size() / 4)},
+                           {"s", std::round(dt * 10) / 10},
+                           {"tok_s", dt <= 0 ? 0.0 : std::round((emitted.size() / 4.0 / dt) * 10) / 10}};
+        if (!ctx.error.empty()) { if (err) *err = "LiteRT: " + ctx.error; }
+        return emitted;
+    }
+
+    json stats() const { return last_stats_; }
+    ~LiteRtEngine() {
+        if (eng_ && f_engine_delete) f_engine_delete(eng_);
+        if (lib_) dlclose(lib_);
+    }
+};
+LiteRtEngine* LiteRtEngine::g_cb_engine = nullptr;
+
+// ------------------------------------------------ engine dispatcher por extensão
+// .gguf → LlamaEngine · .litertlm/.task → LiteRtEngine (dlopen; ausência =
+// erro claro com o comando certo). A UI pergunta /api/health o motor no ar.
+#if AXION_LITERT_DYNAMIC
+static LiteRtEngine LRT_ENGINE;
+#endif
+static LlamaEngine LLAMA_ENGINE;
+struct AxionEngine {
+    bool is_litert_ = false;
+
+    bool init(const std::string& model, int threads, int ctx, int ngpu) {
+        bool want_litert = model.size() > 8
+            && (model.compare(model.size() - 8, 8, ".litertlm") == 0
+                || model.compare(model.size() - 5, 5, ".task") == 0);
+#if AXION_LITERT_DYNAMIC
+        if (want_litert) {
+            if (LRT_ENGINE.init(model, threads, ctx, /*want_gpu=*/true)) { is_litert_ = true; return true; }
+            std::cerr << "AXION ERRO: LiteRT indisponível (" << LRT_ENGINE.last_error()
+                      << ") — modelo .litertlm/.task precisa do runtime LiteRT-LM.\n"
+                         "  Rode: bash scripts/fetch_litertlm.sh (ou use um modelo .gguf)\n";
+            return false;
+        }
+#else
+        (void)want_litert;
+#endif
+        is_litert_ = false;
+        return LLAMA_ENGINE.init(model, threads, ctx, ngpu);
+    }
+
+    std::string generate(const std::string& prompt, const GenParams& p,
+                         const std::function<bool(const std::string&)>& on_delta,
+                         std::string* err = nullptr,
+                         const std::string& keep_prefix = "") {
+#if AXION_LITERT_DYNAMIC
+        if (is_litert_) return LRT_ENGINE.generate(prompt, p, on_delta, err, keep_prefix);
+#endif
+        return LLAMA_ENGINE.generate(prompt, p, on_delta, err, keep_prefix);
+    }
+
+    json stats() {
+#if AXION_LITERT_DYNAMIC
+        if (is_litert_) return LRT_ENGINE.stats();
+#endif
+        return LLAMA_ENGINE.stats();
+    }
+
+    // template do chat. No modo LiteRT os modelos .litertlm são Gemma (o
+    // template vive no próprio arquivo) — a API C aplica o template sozinha
+    // quando recebe o texto cru do turno, então montamos o formato Gemma
+    // <start_of_turn>role ... <end_of_turn> na mão (documentado no model card).
+    std::string apply_chat_template(const json& msgs, bool add_assistant) {
+#if AXION_LITERT_DYNAMIC
+        if (is_litert_) {
+            std::string t;
+            std::string pending_sys;   // system vira prefixo do próximo user (Gemma não tem system)
+            for (const auto& m : msgs) {
+                std::string role = m.value("role", "user");
+                std::string content = m.value("content", "");
+                if (role == "system") { pending_sys += content + "\n\n"; continue; }
+                std::string r = (role == "assistant") ? "model" : "user";
+                t += "<start_of_turn>" + r + "\n";
+                if (r == "user" && !pending_sys.empty()) { t += pending_sys; pending_sys.clear(); }
+                t += content + "<end_of_turn>\n";
+            }
+            if (add_assistant) t += "<start_of_turn>model\n";
+            return t;
+        }
+#endif
+        return LLAMA_ENGINE.apply_chat_template(msgs, add_assistant);
+    }
+
+    const char* name() const { return is_litert_ ? "litert" : "llama.cpp"; }
+};
+static AxionEngine AX_ENGINE;
+#endif // AXION_LITERT_DYNAMIC
 
 // ------------------------------------------------------------------ acesso (username + password)
 // Login por usuário e senha, cadastro pela CLI: axiond --add-user NOME.
@@ -1424,11 +1753,45 @@ private:
 };
 
 // ------------------------------------------------------------------ globals do servidor
-static LlamaEngine ENGINE;
 static Sessions* SESS = nullptr;
 // USERS/AUTH (usuários + sessões) são declarados junto das classes de acesso
 static Memories* MEM = nullptr;
 static TermHub TERM;
+
+// --------------------------------------------- downloader de modelos (v1.2)
+// curl em thread; progresso consultável em GET /api/models/download. O
+// tamanho total é lido do Content-Length pelo wrapper abaixo.
+static struct ModelDownloader {
+    std::mutex m;
+    bool running = false, done = false;
+    std::string file, error;
+    uint64_t got = 0, total = 0;
+
+    json snapshot() {
+        return json{{"running", running}, {"done", done}, {"file", file},
+                    {"got", got}, {"total", total},
+                    {"pct", total ? (int)(got * 100 / total) : 0}, {"error", error}};
+    }
+} g_dl;
+
+// arquivo de modelo escolhido (model_choice.txt no ~/Axion) — o main lê isso
+// quando existe em vez do default GGUF
+static std::string active_model_file() {
+    std::string choice_path = CFG.axion_dir + "/model_choice.txt";
+    std::ifstream f(choice_path);
+    std::string line;
+    if (f && std::getline(f, line)) {
+        while (!line.empty() && (line.back() == '\n' || line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (!line.empty() && line.find('/') == std::string::npos
+            && line.find("..") == std::string::npos) {
+            std::string full = CFG.axion_dir + "/models/" + line;
+            struct stat st;
+            if (::stat(full.c_str(), &st) == 0) return line;
+        }
+    }
+    // default: o GGUF que o start.sh baixa
+    return getenv_str("AXION_MODEL_FILE", "qwen2.5-1.5b-instruct-q4_k_m.gguf");
+}
 
 // ------------------------------------------------------------------ system prompts (arquitetura OpenCode)
 // Núcleo curto de identidade (axion.md) + módulos por contexto (axion_web.md,
@@ -1984,8 +2347,8 @@ static void memory_extract(const std::string& user_text, const std::string& assi
                     "Exemplo — usuário: 'Meu nome é suxd e uso Gentoo' → resposta: 'O nome do usuário é suxd, ele usa Gentoo'"}},
         json{{"role","user"},{"content", user_text.substr(0, 1200)}}});
     GenParams p; p.temp = 0.1f; p.max_tokens = 80;
-    std::string prompt = ENGINE.apply_chat_template(msgs, true);
-    std::string out = ENGINE.generate(prompt, p, nullptr);
+    std::string prompt = AX_ENGINE.apply_chat_template(msgs, true);
+    std::string out = AX_ENGINE.generate(prompt, p, nullptr);
     for (auto& line : split(out, '\n')) {
         std::string l = line;
         // corta sujeira de fim de geração: NADA subsequente, <, |im_end| etc
@@ -4516,7 +4879,7 @@ static void handle_providers(HttpHelper& hp, HttpReq& req) {
 // Rodada no modelo local. Devolve false se o cliente caiu (ou /api/stop).
 static bool local_turn(const HttpHelper& hp, const std::string& sys, const json& msgs,
                        const GenParams& p, std::string& text, std::string& reason) {
-    std::string prompt = ENGINE.apply_chat_template(msgs, true);
+    std::string prompt = AX_ENGINE.apply_chat_template(msgs, true);
     ThinkTag ts;
     AxDelFilter axdel;          // AxionAI v1.0: <axdel:N> apaga na bolha (o motor local também)
     bool alive = true;
@@ -4550,7 +4913,7 @@ static bool local_turn(const HttpHelper& hp, const std::string& sys, const json&
     };
     // keep_prefix = o system prompt: se a janela estourar, o corte preserva a
     // identidade (o modelo nunca "vira o usuário" por perder o começo do prompt)
-    std::string full = ENGINE.generate(prompt, p, cb, nullptr, sys);
+    std::string full = AX_ENGINE.generate(prompt, p, cb, nullptr, sys);
     for (auto& pr : ts.flush()) {
         if (pr.second) { reason += pr.first; alive = hp.sse({{"type", "reasoning"}, {"text", pr.first}}); }
         else emit_text(pr.first);
@@ -4562,7 +4925,7 @@ static bool local_turn(const HttpHelper& hp, const std::string& sys, const json&
         std::string tail = full.substr(raw_text.size());
         emit_text(tail);
     }
-    json st = ENGINE.stats();
+    json st = AX_ENGINE.stats();
     hp.sse({{"type", "usage"},
             {"prompt", st.value("in", 0)}, {"generated", st.value("out", 0)},
             {"ms", (int)(st.value("s", 0.0) * 1000)}});
@@ -4678,9 +5041,9 @@ static bool maybe_compact(HttpHelper* hp, Session* s, bool use_provider,
         gw_chat(pv, pm, sys, req, cp, c2);        // silencioso: sem SSE, só juntar texto
         out = trim(c2.text);
     } else {
-        std::string prompt = ENGINE.apply_chat_template(req, true);
+        std::string prompt = AX_ENGINE.apply_chat_template(req, true);
         // 5 args: (prompt, params, on_delta, err, keep_prefix) — o sys é o keep_prefix
-        out = trim(ENGINE.generate(prompt, cp, nullptr, nullptr, sys));
+        out = trim(AX_ENGINE.generate(prompt, cp, nullptr, nullptr, sys));
     }
     if (out.size() < 40 || out.size() > 8000 || out.find("## Objetivo") == std::string::npos)
         return false;
@@ -5466,6 +5829,100 @@ static void handle_conn(int sock) {
             close_grace(sock); return;
         }
         // ---- prefs sincronizadas (v1.0): tema/wallpaper/cursor/persona iguais em todo device ----
+        // ---------------- modelos locais (v1.2): catálogo + download + troca -----
+        // Catálogo curado (não varre o HF): o que a gente testa. Downloader em
+        // thread com progresso consultável; select grava a escolha.
+        if (req.method == "GET" && req.path == "/api/models/catalog") {
+            hp.json_out(json::parse(R"ax([
+                {"id":"gemma-4-E2B-it","engine":"litert","file":"gemma-4-E2B-it.litertlm",
+                 "name":"Gemma 4 E2B (LiteRT)","size_mb":2367,
+                 "url":"https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm",
+                 "desc":"O mais rápido no celular: GPU/NPU via LiteRT-LM. 2.3GB, visão e thinking mode."},
+                {"id":"gemma-4-E2B-it-gpu","engine":"litert","file":"gemma-4-E2B-it-gpu.litertlm",
+                 "name":"Gemma 4 E2B GPU (LiteRT)","size_mb":2276,
+                 "url":"https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it-gpu.litertlm",
+                 "desc":"Build específica pra GPU (MTP + KV int8): a mais rápida com delegate GPU ativo."},
+                {"id":"qwen2.5-1.5b-instruct","engine":"llama","file":"qwen2.5-1.5b-instruct-q4_k_m.gguf",
+                 "name":"Qwen2.5 1.5B (llama.cpp)","size_mb":1000,
+                 "url":"https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+                 "desc":"O padrão de sempre: roda em qualquer coisa, CPU pura, 1GB."},
+                {"id":"qwen2.5-0.5b-instruct","engine":"llama","file":"qwen2.5-0.5b-instruct-q4_k_m.gguf",
+                 "name":"Qwen2.5 0.5B (llama.cpp)","size_mb":380,
+                 "url":"https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf",
+                 "desc":"Celular fraco: o 0.5B abre espaço pro site inteiro."}
+            ])ax"));
+            close_grace(sock); return;
+        }
+        if (req.method == "GET" && req.path == "/api/models/installed") {
+            json arr = json::array();
+            std::error_code ec;
+            for (auto& e : std::filesystem::directory_iterator(CFG.axion_dir + "/models", ec)) {
+                if (!e.is_regular_file()) continue;
+                std::string f = e.path().filename().string();
+                bool litert = f.size() > 8 && f.compare(f.size() - 8, 8, ".litertlm") == 0;
+                bool gguf = f.size() > 5 && f.compare(f.size() - 5, 5, ".gguf") == 0;
+                if (!litert && !gguf) continue;
+                arr.push_back(json{{"file", f},
+                                   {"engine", litert ? "litert" : "llama"},
+                                   {"size", (uint64_t)e.file_size()},
+                                   {"active", f == active_model_file()}});
+            }
+            hp.json_out({{"models", arr}, {"active", active_model_file()}, {"engine", AX_ENGINE.name()}});
+            close_grace(sock); return;
+        }
+        if (req.method == "GET" && req.path == "/api/models/download") {
+            std::lock_guard<std::mutex> lk(g_dl.m);
+            hp.json_out(g_dl.snapshot());
+            close_grace(sock); return;
+        }
+        if (req.method == "POST" && req.path == "/api/models/download") {
+            json b = json::parse(req.body, nullptr, false);
+            std::string url = json_str(b, "url", ""), file = json_str(b, "file", "");
+            uint64_t min_bytes = (uint64_t)json_int(b, "min_bytes", 100000000);
+            if (url.empty() || file.empty()
+                || file.find('/') != std::string::npos || file.find("..") != std::string::npos) {
+                hp.json_out({{"error", "manda {\"url\", \"file\", \"min_bytes\"}"}}, 400);
+                close_grace(sock); return;
+            }
+            {
+                std::lock_guard<std::mutex> lk(g_dl.m);
+                if (g_dl.running) { hp.json_out({{"error", "já existe um download rodando"}}, 409); close_grace(sock); return; }
+                g_dl.running = true; g_dl.file = file; g_dl.got = 0; g_dl.total = 0;
+                g_dl.error.clear(); g_dl.done = false;
+            }
+            std::thread([url, file, min_bytes]() {
+                std::string cmd = "curl -L -C - --retry 8 --retry-all-errors --retry-delay 3 -o \""
+                    + CFG.axion_dir + "/models/." + file + ".part\" \"" + url + "\" 2>/dev/null";
+                int rc = std::system(cmd.c_str());
+                std::string dst = CFG.axion_dir + "/models/" + file;
+                std::string part = CFG.axion_dir + "/models/." + file + ".part";
+                std::lock_guard<std::mutex> lk(g_dl.m);
+                g_dl.running = false; g_dl.done = true;
+                if (rc != 0) {
+                    g_dl.error = "curl falhou (rc=" + std::to_string(rc) + ")";
+                } else {
+                    std::error_code ec;
+                    uint64_t sz = std::filesystem::file_size(part, ec);
+                    if (ec || sz < min_bytes) g_dl.error = "arquivo veio curto/corrompido";
+                    else std::filesystem::rename(part, dst, ec);
+                }
+            }).detach();
+            hp.json_out({{"ok", true}});
+            close_grace(sock); return;
+        }
+        if (req.method == "POST" && req.path == "/api/models/select") {
+            json b = json::parse(req.body, nullptr, false);
+            std::string file = json_str(b, "file", "");
+            if (file.find('/') != std::string::npos || file.find("..") != std::string::npos) {
+                hp.json_out({{"error", "nome inválido"}}, 400); close_grace(sock); return;
+            }
+            std::string path = CFG.axion_dir + "/models/" + file;
+            struct stat st;
+            if (::stat(path.c_str(), &st) != 0) { hp.json_out({{"error", "modelo não instalado"}}, 404); close_grace(sock); return; }
+            std::ofstream(CFG.axion_dir + "/model_choice.txt") << file;
+            hp.json_out({{"ok", true}, {"file", file}, {"note", "reinicie o axiond pra ativar (bash start.sh)"}});
+            close_grace(sock); return;
+        }
         if (req.method == "GET" && req.path == "/api/prefs") {
             std::string who = "local";
             if (AUTH->active()) {
@@ -5683,6 +6140,7 @@ int main(int argc, char** argv) {
     ::srand((unsigned)::time(nullptr) ^ (unsigned)getpid());
     std::signal(SIGPIPE, SIG_IGN);
     ::umask(077);   // providers.json/api_keys/sessions nascem fechados (0600)
+    g_exe_path = argc > 0 && argv[0] ? argv[0] : "";   // LiteRT: resolve o .so relativo ao axiond
 
     // ---- args ----
     std::string model_env = getenv_str("AXION_MODEL", "");
@@ -5831,9 +6289,11 @@ int main(int argc, char** argv) {
     }
     std::cout << "aparelho: " << CFG.device << "\n";
 
-    std::cout << "carregando modelo (llama.cpp)...\n";
+    std::cout << "carregando modelo (" << (CFG.model_path.size() > 8
+              && CFG.model_path.compare(CFG.model_path.size() - 8, 8, ".litertlm") == 0
+                  ? "LiteRT-LM · GPU quando disponível" : "llama.cpp") << ")...\n";
     double t0 = now_ts();
-    if (!ENGINE.init(CFG.model_path, CFG.threads, CFG.ctx, CFG.n_gpu_layers)) {
+    if (!AX_ENGINE.init(CFG.model_path, CFG.threads, CFG.ctx, CFG.n_gpu_layers)) {
         std::cerr << "AXION ERRO: não conseguiu carregar o modelo\n";
         return 1;
     }

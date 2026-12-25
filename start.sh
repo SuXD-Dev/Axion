@@ -1,6 +1,15 @@
-#!/data/data/com.termux/files/usr/bin/bash
+#!/usr/bin/env bash
 # ============================================================================
-#  start.sh — Axion V1.1.3 "COLD EDITION" — o script que faz TUDO
+#  start.sh — Axion V1.2.0 "COLD EDITION" — o script que faz TUDO
+#
+#  V1.2.0 (LiteRT-LM como engine raiz + Linux de verdade):
+#         · modelos .litertlm (Gemma 4 E2B!) no LiteRT-LM da Google com GPU —
+#           dlopen, sem .so o llama.cpp segue; download de modelo DIRETO na UI
+#           (Ajustes → Modelos, /api/models, barra de progresso)
+#         · start.sh portável: env bash + pkg/apt/dnf/pacman/apk — Linux
+#           ARM64 e x86_64 nativos (tar.gz na Release com axiond pré-compilado)
+#         · átomo do fundo v2: só partículas + RAIO no clique (onda de choque)
+#           e mais forte no modo Work; 13 fontes no seletor (8 famílias novas)
 #  (antes: COLD.sh — mesmo script, nome novo; o COLD continua sendo a EDIÇÃO)
 #
 #  V1.1.3 (hotfix do install no próprio ~/Axion):
@@ -153,6 +162,15 @@ CTX="${AXION_CTX:-8192}"
 MODEL_URL="${AXION_MODEL_URL:-https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf}"
 MODEL_FILE="${AXION_MODEL_FILE:-qwen2.5-1.5b-instruct-q4_k_m.gguf}"
 MODEL_MIN_BYTES="${AXION_MODEL_MIN_BYTES:-900000000}"   # sane p/ Q4 de 1.5B; suba ao trocar
+# v1.2 — a UI (Ajustes → Modelos) grava a escolha em ~/Axion/model_choice.txt;
+# ela ganha do default. Trocar de modelo = baixar na UI e "usar".
+if [ -z "${AXION_MODEL_FILE:-}" ] && [ -f "$AXION_DIR/model_choice.txt" ]; then
+  _choice="$(head -n1 "$AXION_DIR/model_choice.txt" | tr -d '\r\n ')"
+  case "$_choice" in
+    */*|..*|"") : ;;                                  # nome inválido: ignora
+    *) [ -f "$AXION_DIR/models/$_choice" ] && MODEL_FILE="$_choice" ;;
+  esac
+fi
 MODEL="$AXION_DIR/models/$MODEL_FILE"       # resolvido AQUI — o --run também usa
 SRC_DIR="$(cd "$(dirname "$0")" && pwd)"    # pasta onde o start.sh mora
 RUN_ONLY=0; WANT_TUNNEL=0; STOP=0; USER_CMD=""; APP_ONLY=0; SETUP_ONLY=0
@@ -189,7 +207,7 @@ die()  { printf "  ${R}✗ %s${N}\n" "$1"; exit 1; }
 
 cat << 'BANNER'
      _    ____  __  __
-    / \  |  _ \| \/  |     Axion V1.1.3 — start.sh
+    / \  |  _ \| \/  |     Axion V1.2.0 — start.sh
    / _ \ | | | | |\/| |     backend C++17 · llama.cpp · tudo num binário
   / ___ \| |_| | |  | |     AxionAI v1.0 (pensa escrevendo e APAGA) · AxionCode CLI
  /_/   \_\____/|_|  |_|     por A57 User ~ [suxd@sm-a576b]
@@ -201,7 +219,7 @@ if [ "$STOP" = "1" ]; then
   if command -v pkill >/dev/null 2>&1; then
     pkill -f "axiond --port" 2>/dev/null && ok "parado" || warn "não estava rodando"
   else
-    warn "pkill não instalado (pkg install procps) — mate o processo na mão"
+    warn "pkill não instalado (procps/procps-ng) — mate o processo na mão"
   fi
   exit 0
 fi
@@ -221,7 +239,24 @@ if [ "$RUN_ONLY" = "0" ]; then
   fi
   if [ -n "$need" ]; then
     say "instalando (pkg):$need"
-    runv "pkg install$need" pkg install -y $need bash 2>/dev/null || apt install -y ${need/libsqlite/libsqlite3-dev} || die "instale manualmente:$need"
+    # v1.2 — Linux de verdade: detecta o gerenciador (Termux pkg → apt → dnf → pacman → apk → zypper)
+    need3=${need/libsqlite/libsqlite3-dev}
+    if command -v pkg >/dev/null 2>&1; then
+      runv "pkg install$need" pkg install -y $need bash
+    elif command -v apt-get >/dev/null 2>&1; then
+      runv "apt install$need" bash -c 'sudo -n apt-get install -y "$@" 2>/dev/null || apt-get install -y "$@" || true' _ $need3
+    elif command -v dnf >/dev/null 2>&1; then
+      runv "dnf install$need" bash -c 'sudo -n dnf install -y "$@" 2>/dev/null || dnf install -y "$@" || true' _ $need3
+    elif command -v pacman >/dev/null 2>&1; then
+      runv "pacman -S$need" bash -c 'sudo -n pacman -S --noconfirm "$@" 2>/dev/null || pacman -S --noconfirm "$@" || true' _ $need3
+    elif command -v apk >/dev/null 2>&1; then
+      runv "apk add$need" bash -c 'sudo -n apk add "$@" 2>/dev/null || apk add "$@" || true' _ $need3
+    else
+      die "gerenciador de pacote desconhecido — instale manualmente:$need"
+    fi
+    # confere se o essencial entrou de verdade (sudo pode ter falhado silencioso)
+    command -v clang++ >/dev/null 2>&1 || command -v g++ >/dev/null 2>&1 \
+      || die "compilador não instalou — instale manualmente: $need"
     for c in clang++ g++; do command -v "$c" >/dev/null 2>&1 && { CXX_BIN="$c"; break; }; done
   fi
   ok "compilador pronto ($CXX_BIN)"
@@ -312,6 +347,22 @@ if [ -n "$USER_CMD" ]; then
     "$SRC_DIR/axion-cpp/axiond" --axion-dir "$AXION_DIR" $USER_CMD
   exit 0
 fi
+
+  # ------------------------- runtime LiteRT (modelos .litertlm/.task) --------
+  # v1.2 — Gemma 4 E2B e cia: o axiond faz dlopen do liblitert-lm.so. Sem ele,
+  # modelos LiteRT não sobem (mas .gguf segue no llama.cpp normalmente).
+  case "$MODEL_FILE" in
+    *.litertlm|*.task)
+      if [ ! -f "$SRC_DIR/axion-cpp/litert/liblitert-lm.so" ]; then
+        say "modelo LiteRT detectado — trazendo o runtime (uma vez só)..."
+        bash "$SRC_DIR/scripts/fetch_litertlm.sh" \
+          || warn "fetch do LiteRT falhou — rode: bash scripts/fetch_litertlm.sh"
+      fi
+      [ -f "$SRC_DIR/axion-cpp/litert/liblitert-lm.so" ] \
+        && ok "runtime LiteRT presente (GPU quando o aparelho tiver)" \
+        || warn "SEM runtime LiteRT — o axiond NÃO vai subir com .litertlm"
+      ;;
+  esac
 
   # ------------------------- modelo ---------------------------------------
   mkdir -p "$AXION_DIR/models"
@@ -616,7 +667,7 @@ if [ "$WANT_TUNNEL" = "1" ]; then
     cloudflared tunnel --url http://localhost:$FIRST_PORT &
     ok "URL pública vai aparecer acima (https://….trycloudflare.com)"
   else
-    warn "cloudflared não instalado — pkg install cloudflared (ou baixe o binário)"
+    warn "cloudflared não instalado — instale (pkg/apt/dnf) ou baixe o binário"
     warn "sem túnel: pra acesso público, libere a porta $FIRST_PORT no roteador (port forward)"
   fi
 fi

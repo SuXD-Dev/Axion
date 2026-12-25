@@ -21,11 +21,13 @@ import { CursorPicker } from "./CursorPicker";
 import { PalettePicker } from "./PalettePicker";
 import { ProvidersPanel } from "./ProvidersPanel";
 import { WallpaperPicker } from "./WallpaperPicker";
+import { LocalModelsPicker } from "./LocalModelsPicker";
 
-export type SettingsTab = "appearance" | "general" | "providers";
+export type SettingsTab = "appearance" | "general" | "models" | "providers";
 const TABS: SegOption<SettingsTab>[] = [
   { id: "appearance", label: "Aparência" },
   { id: "general", label: "Geral" },
+  { id: "models", label: "Modelos" },
   { id: "providers", label: "Provedores" },
 ];
 
@@ -43,6 +45,15 @@ const FONT_STACK: Record<FontId, string> = {
   geist: '"Geist", "Inter", sans-serif',
   manrope: '"Manrope", "Inter", sans-serif',
   inter: '"Inter", sans-serif',
+  sora: '"Sora", "Inter", sans-serif',
+  outfit: '"Outfit", "Inter", sans-serif',
+  jakarta: '"Plus Jakarta Sans", "Inter", sans-serif',
+  dmsans: '"DM Sans", "Inter", sans-serif',
+  worksans: '"Work Sans", "Inter", sans-serif',
+  rubik: '"Rubik", "Inter", sans-serif',
+  nunito: '"Nunito", "Inter", sans-serif',
+  plex: '"IBM Plex Sans", "Inter", sans-serif',
+  archivo: '"Archivo", "Inter", sans-serif',
 };
 
 /** controle segmentado ocupando a linha inteira (abas e ajustes) */
@@ -283,6 +294,16 @@ export function SettingsSheet({
       <div className="mt-2">
         {tab === "appearance" && <Appearance onError={onError} onToast={onToast} />}
         {tab === "general" && <General health={health} gen={gen} onGen={onGen} user={user} onLogout={onLogout} />}
+        {tab === "models" && (
+          <div className="flex flex-col gap-2">
+            <div className="sec-title t-caps">modelos locais</div>
+            <LocalModelsPicker onToast={onToast} />
+            <p className="t-xs" style={{ color: "var(--faint)" }}>
+              Modelos .litertlm rodam no LiteRT-LM da Google (GPU quando o aparelho tem); .gguf no llama.cpp.
+              A troca vale após reiniciar o axiond (bash start.sh).
+            </p>
+          </div>
+        )}
         {tab === "providers" && <ProvidersPanel api={providers} onError={onError} onToast={onToast} />}
       </div>
     </Sheet>

@@ -5,7 +5,10 @@
  */
 
 export type ModePref = "system" | "dark" | "light";
-export type FontId = "grotesk" | "geist" | "manrope" | "inter";
+export type FontId =
+  | "grotesk" | "geist" | "manrope" | "inter" | "sora"
+  | "outfit" | "jakarta" | "dmsans" | "worksans" | "rubik"
+  | "nunito" | "plex" | "archivo";
 export type GlassTier = "ultra" | "high" | "flat";
 export type GlassPref = GlassTier | "auto";
 export type MotionPref = "full" | "calm" | "off";
@@ -46,6 +49,15 @@ export const FONT_OPTIONS: Option<FontId>[] = [
   { id: "geist", name: "Geist", desc: "Técnica e enxuta, uma família só (display e corpo)" },
   { id: "manrope", name: "Manrope", desc: "Humanista e arredondada, muito legível em tela pequena" },
   { id: "inter", name: "Inter", desc: "Só Inter — o padrão das interfaces modernas" },
+  { id: "sora", name: "Sora", desc: "Display com personalidade — tech moderna e cantos decididos" },
+  { id: "outfit", name: "Outfit", desc: "Geométrica e leve, títulos que respiram" },
+  { id: "jakarta", name: "Plus Jakarta Sans", desc: "O passe do Pixel: humanista tech e muito limpa" },
+  { id: "dmsans", name: "DM Sans", desc: "Neutra e quente, boa pra ler bastante" },
+  { id: "worksans", name: "Work Sans", desc: "Feita pra tela: corpo honesto sem firula" },
+  { id: "rubik", name: "Rubik", desc: "Cantos arredondados e amigável, cara de app" },
+  { id: "nunito", name: "Nunito", desc: "A mais redondinha — pros JSON e pros olhos" },
+  { id: "plex", name: "IBM Plex Sans", desc: "Corporativa técnica, sobra em dashboards" },
+  { id: "archivo", name: "Archivo", desc: "Grotesca de jornal, peso pesado nos títulos" },
 ];
 
 export const GLASS_OPTIONS: Option<GlassPref>[] = [

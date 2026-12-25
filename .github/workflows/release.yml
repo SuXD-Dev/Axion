@@ -6,6 +6,8 @@ name: Release (Axion)
 #     site estático + scripts + axiond fonte)
 #   · Axion-<tag>-win64-*.exe/.msi — installer nativo (Tauri, x86_64)
 #   · Axion-<tag>-win32-*.exe/.msi — installer nativo (Tauri, i686)
+#   · Axion-<tag>-linux-<arch>.tar.gz — Linux nativo (x86_64/aarch64): axiond
+#     pré-compilado + liblitert-lm.so + libllama — pronto pra rodar sem build
 # O README da release (instalação + destaques + changelog) é montado pelo
 # scripts/release_body.sh. Com o secret COPILOT_GITHUB_TOKEN (PAT fine-grained
 # com "Copilot Requests: Read"), os DESTAQUES são escritos pela IA do GitHub
@@ -45,6 +47,64 @@ jobs:
         with:
           name: Axion-zip
           path: dist/*.zip
+          retention-days: 7
+
+  linux:
+    name: Linux nativo (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, plat: manylinux_2_27_x86_64, runner: ubuntu-latest }
+          - { arch: aarch64, plat: manylinux_2_27_aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deps de build
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq g++ libsqlite3-dev curl unzip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: nlohmann/json + fontes + xterm
+        run: |
+          bash scripts/fetch_deps.sh
+          bash scripts/fetch_fonts.sh || true
+      - name: llama.cpp (libllama + ggml, Release)
+        run: |
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp
+          cmake -S llama.cpp -B llama.cpp/build -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_CPU_ALL_VARIANTS=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF
+          cmake --build llama.cpp/build -j"$(nproc)" --target llama
+      - name: Runtime LiteRT-LM (wheel da plataforma)
+        run: |
+          pip install -q pipx >/dev/null 2>&1 || true
+          pip download litert-lm-api --no-deps --platform ${{ matrix.plat }} \
+            --python-version 3.11 --only-binary :all: -d /tmp/wheel
+          unzip -o -q /tmp/wheel/*.whl "litert_lm/liblitert-lm.so" -d /tmp/x
+          mkdir -p axion-cpp/litert
+          cp /tmp/x/litert_lm/liblitert-lm.so axion-cpp/litert/
+      - name: Compila o axiond (C++17)
+        run: |
+          CXX=g++
+          $CXX -std=c++17 -O2 -o axion-cpp/axiond axion-cpp/axiond.cpp \
+            -Iaxion-cpp -Iaxion-cpp/deps -Iaxion-cpp/litert \
+            -Illama.cpp/include -Illama.cpp/ggml/include \
+            -Lllama.cpp/build/bin -lllama -lggml -lggml-base -lggml-cpu -lsqlite3 -ldl -lpthread
+      - name: tar.gz (axiond + libs LiteRT/llama + repo)
+        run: |
+          mkdir -p dist/Axion-linux/lib
+          cp axion-cpp/axiond dist/Axion-linux/
+          cp axion-cpp/litert/liblitert-lm.so dist/Axion-linux/lib/
+          cp llama.cpp/build/bin/libllama.so* llama.cpp/build/bin/libggml*.so* dist/Axion-linux/lib/ 2>/dev/null || true
+          rsync -a --exclude .git --exclude node_modules --exclude llama.cpp/build \
+                --exclude axion-site/.next --exclude dist ./ dist/Axion-linux/src/
+          tar -czf "dist/Axion-${GITHUB_REF_NAME}-linux-${{ matrix.arch }}.tar.gz" -C dist Axion-linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Axion-linux-${{ matrix.arch }}
+          path: dist/*.tar.gz
           retention-days: 7
 
   native:
@@ -92,7 +152,7 @@ jobs:
 
   publish:
     name: Publicar Release
-    needs: [package, native]
+    needs: [package, linux, native]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

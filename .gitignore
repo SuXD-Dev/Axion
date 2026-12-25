@@ -13,3 +13,6 @@ site/
 llama.cpp/
 *.gguf
 research/
+
+# v1.2 — runtime LiteRT (fetch_litertlm.sh traz; wheel/AAR por plataforma)
+axion-cpp/litert/*.so

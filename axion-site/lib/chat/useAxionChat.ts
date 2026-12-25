@@ -203,6 +203,12 @@ export function useAxionChat() {
     if (force || c.scrollHeight - c.scrollTop - c.clientHeight < 160) c.scrollTop = c.scrollHeight;
   }, []);
 
+  // v1.2 — o fundo (WallpaperGL) escuta: modo code/Work acelera o átomo e
+  // fortalece o raio do clique. Evento customizado = desacoplado.
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("axion-workmode", { detail: mode }));
+  }, [mode]);
+
   // ---- boot: token salvo + preferências de geração ----
   useEffect(() => {
     setGenState(loadGen());

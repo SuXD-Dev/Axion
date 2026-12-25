@@ -84,6 +84,22 @@ bash start.sh --add-user SEU-NOME # cria seu acesso (senha pedida no terminal)
 | \`Axion-${TAG}-win32-*x86-setup.exe\` | Windows 32 bits (installer NSIS) |
 | \`Axion-${TAG}-*.msi\` | os mesmos installers em formato MSI (win64 e win32) |
 
+**Linux (ARM64 e x86_64)** — tar.gz com axiond + libllama + liblitert-lm pré-compilados (não compila nada):
+
+\`\`\`bash
+curl -fsSL -o axion.tar.gz \\
+  https://github.com/SuXD-Dev/Axion/releases/latest/download/Axion-latest-linux-x86_64.tar.gz
+mkdir axion && tar xzf axion.tar.gz -C axion && cd axion
+export LD_LIBRARY_PATH="\$PWD/lib:\$LD_LIBRARY_PATH"
+./axiond --axion-dir ~/Axion --site src/axion-site/out
+\`\`\`
+
+Ou do fonte (qualquer distro): \`git clone … && bash start.sh\` — o script detecta apt/dnf/pacman/apk.
+
+**Modelos (novo)** — na UI: **Ajustes → Modelos** tem catálogo com download direto (barra de
+progresso) e troca com um toque. Destaque pra \`gemma-4-E2B-it.litertlm\`: roda no **LiteRT-LM
+da Google com GPU** — muito mais rápido que o GGUF no mesmo aparelho.
+
 Guia completo (WSL2, CLI, API): [README do repo](https://github.com/SuXD-Dev/Axion#readme).
 
 MD
