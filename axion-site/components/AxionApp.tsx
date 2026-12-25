@@ -88,6 +88,17 @@ function Shell() {
   }, [chat.setMemOpen]);
   const openProviders = useCallback(() => openSettings("providers"), [openSettings]);
 
+  // v1.2 — deep-link: ?settings=models|providers|appearance|general abre os
+  // Ajustes na aba certa (o ModelPicker do app Android e atalhos de chat usam)
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const tab = q.get("settings");
+    if (tab === "models" || tab === "providers" || tab === "appearance" || tab === "general") {
+      openSettings(tab);
+      history.replaceState(null, "", window.location.pathname);
+    }
+  }, [openSettings]);
+
   // ---- quem responde ------------------------------------------------------
   // "local" = axiond · "auto" = o padrão da tarefa (roteamento no servidor) · "provedor/modelo"
   const ref = chat.gen.model;
