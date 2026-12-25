@@ -1,12 +1,16 @@
 name: Release (Axion)
 
-# Release de verdade: roda em TAG v*. Publica na GitHub Release:
-#   · Axion-<tag>.zip          — pacote completo (Termux/WSL2: site estático + scripts + axiond fonte)
-#   · Axion-<tag>-win64-*.exe  — installer NSIS nativo (Tauri, x86_64)
-#   · Axion-<tag>-win64-*.msi
-#   · Axion-<tag>-win32-*.exe  — installer NSIS nativo (i686)
-#   · Axion-<tag>-win32-*.msi
-# As notas são geradas pelo GitHub (commits desde a última tag).
+# Release de verdade: roda em TAG v* (ou workflow_dispatch na main — a tag
+# sai da VERSION do axiond.cpp). Publica na GitHub Release:
+#   · Axion-<tag>.zip + Axion-latest.zip — pacote completo (Termux/WSL2:
+#     site estático + scripts + axiond fonte)
+#   · Axion-<tag>-win64-*.exe/.msi — installer nativo (Tauri, x86_64)
+#   · Axion-<tag>-win32-*.exe/.msi — installer nativo (Tauri, i686)
+# O README da release (instalação + destaques + changelog) é montado pelo
+# scripts/release_body.sh. Com o secret COPILOT_GITHUB_TOKEN (PAT fine-grained
+# com "Copilot Requests: Read"), os DESTAQUES são escritos pela IA do GitHub
+# (github/copilot-release-notes lê os PRs entre as duas tags). Sem o secret —
+# ou sem PRs — o changelog sai dos commits: a release nunca quebra por notas.
 on:
   push:
     tags: ["v*"]
@@ -92,12 +96,70 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0            # histórico completo p/ changelog entre tags
       - uses: actions/download-artifact@v4
         with:
           path: rel
+      - name: Meta da release (tag final + tag anterior)
+        id: meta
+        run: |
+          git fetch --tags --force
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" != v* ]]; then
+            # workflow_dispatch na main: a tag sai da VERSION do axiond
+            V="$(sed -n 's/^static const char\* VERSION = "\(.*\)";.*/\1/p' axion-cpp/axiond.cpp)"
+            TAG="v${V}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          PREV="$(git tag --sort=-creatordate | grep -v "^${TAG}$" | head -1 || true)"
+          echo "prev=$PREV" >> "$GITHUB_OUTPUT"
+      - name: Normalizar nomes dos assets
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          REF="${GITHUB_REF_NAME}"
+          if [ "$REF" != "$TAG" ]; then
+            find rel -type f | while read -r f; do
+              d="${f%/*}"; b="${f##*/}"
+              mv "$f" "$d/${b//${REF}/${TAG}}"
+            done
+          fi
+          # espelho com nome estável: releases/latest/download/Axion-latest.zip
+          cp "rel/Axion-zip/Axion-${TAG}.zip" rel/Axion-zip/Axion-latest.zip
+          find rel -type f
+      - name: Copilot disponível?
+        id: cop
+        env:
+          TOK: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+        run: |
+          if [ -n "$TOK" ]; then echo "has=true"  >> "$GITHUB_OUTPUT"
+          else                       echo "has=false" >> "$GITHUB_OUTPUT"; fi
+      - name: Destaques escritos pelo GitHub Copilot
+        id: copilot
+        if: steps.cop.outputs.has == 'true' && steps.meta.outputs.prev != ''
+        continue-on-error: true      # sem Copilot/sem PRs: fallback dos commits
+        uses: github/copilot-release-notes@main
+        with:
+          base-ref: ${{ steps.meta.outputs.prev }}
+          head-ref: ${{ steps.meta.outputs.tag }}
+          instructions: .github/release-notes-style.md
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+      - name: Montar o README da release
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          PREV: ${{ steps.meta.outputs.prev }}
+          COPILOT_NOTES: ${{ steps.copilot.outputs.release-notes }}
+        run: |
+          bash scripts/release_body.sh > release-body.md
+          cat release-body.md
       - name: Criar a GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Axion ${{ steps.meta.outputs.tag }}
+          body_path: release-body.md
           generate_release_notes: true
           files: |
             rel/Axion-zip/*

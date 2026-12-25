@@ -1,0 +1,26 @@
+# Categorias das "release notes automáticas" do GitHub (a seção "What's
+# Changed" que o próprio GitHub anexa ao corpo da release). Vale quando os
+# cambios chegam por PR; commits diretos são agrupados pelo
+# scripts/release_body.sh.
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+  categories:
+    - title: Novidades
+      labels:
+        - feat
+        - feature
+        - enhancement
+    - title: Correções
+      labels:
+        - fix
+        - bug
+        - bugfix
+    - title: Documentação
+      labels:
+        - docs
+        - documentation
+    - title: Outras mudanças
+      labels:
+        - "*"

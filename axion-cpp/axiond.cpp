@@ -230,7 +230,7 @@ static int getenv_int(const char* k, int dflt) {
 //   5. try/catch: exceção num turno era std::terminate e DERRUBAVA O DAEMON
 //      inteiro (todas as conexões caiam juntas). Agora: evento error+done,
 //      log em ~/Axion/axiond_errors.log, daemon continua vivo.
-static const char* VERSION = "1.1.0";
+static const char* VERSION = "1.1.2";
 struct Config {
     std::string axion_dir;      // ~/Axion (ou AXION_DIR)
     std::string model_path;     // GGUF
@@ -5689,6 +5689,10 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a == "--model" && i + 1 < argc) model_env = argv[++i];
+        else if (a == "--version") {   // v1.1.2 — imprime a versão e sai (scripts/CI checam)
+            std::cout << "axiond " << VERSION << " — Axion (C++17 + llama.cpp)\n";
+            return 0;
+        }
         else if (a == "--port" && i + 1 < argc) {
             for (auto& s2 : split(std::string(argv[++i]), ','))
                 CFG.ports.push_back(atoi(s2.c_str()));

@@ -1,8 +1,11 @@
 # Axion
 
+[![Release](https://img.shields.io/github/v/release/SuXD-Dev/Axion?label=release)](https://github.com/SuXD-Dev/Axion/releases/latest)
+[![CI de Release](https://img.shields.io/github/actions/workflow/status/SuXD-Dev/Axion/release.yml?label=release%20CI)](https://github.com/SuXD-Dev/Axion/actions/workflows/release.yml)
+
 **Sua IA pessoal rodando no seu próprio celular.** Sem nuvem de terceiros, sem assinatura: um binário C++17 (`axiond`) com llama.cpp embutido que serve um site Next.js e uma API no mesmo origin — projetado e testado num Samsung Galaxy A57 5G via Termux.
 
-- **Versão atual: V1.0** (o pacote se chama `Axion-V1.zip`; o sufixo só sobe quando mudar algo de verdade)
+- **Versão atual: V1.1.2** — push de tag `v*` publica a Release sozinho: ZIP do Termux + installers do Windows + README da release (destaques escritos pelo GitHub Copilot quando configurado).
 - TikTok: [[suxd@sm-a576b]](https://www.tiktok.com/@a57_user.suxd) · GitHub: [SuXD-Dev](https://github.com/SuXD-Dev)
 
 ---
@@ -13,65 +16,115 @@
 | --- | --- |
 | Servidor | `axiond.cpp` — HTTP próprio em C++17, SSE, PTY real, SQLite (memórias), single binary |
 | Motor de IA | llama.cpp (GGUF local) **ou** gateway de provedores (NVIDIA NIM, Gemini, OpenAI-compatible, OpenRouter, Z.AI, Anthropic…) |
-| Site | Next.js estático (`output: 'export'`), Liquid Glass, temas, wallpapers |
+| Raciocínio | `effort` unificado `low\|medium\|high` no `/api/chat`, traduzido por provedor (`reasoning_effort`, `thinkingLevel`, `reasoning.effort`…) |
+| Site | Next.js estático (`output: 'export'`), Liquid Glass configurável (presets Clear/Frosted/Tinted/Chromatic), temas, wallpapers |
+| Windows | app nativo Rust + Tauri 2 (Mica/Acrylic, tray) — build Win64 e Win32 no CI |
 | Terminal | bash de verdade no navegador via PTY + xterm.js (`/term`) |
-| CLI | AxionCode CLI v0.2 — endpoints/providers custom, `models` (descoberta), `--effort low\|medium\|high` |
+| CLI | AxionCode CLI v0.2 — providers custom, descoberta de modelos, `--effort` |
 
-## Destaques da V1.0
+## Destaques
 
-- **Cursor custom** — presets SVG (átomo, neon, mira, faísca, órbita, seta de vidro), upload de PNG/JPEG/WEBP/SVG/`.ico`/`.cur`/`.ani` (vai pra `~/Axion/cursors` e serve com `?key=`), tamanho e ponto quente ajustáveis. Ajustes → Cursor.
-- **Sincronização entre dispositivos** — tema, wallpaper escolhido, cursores, persona, preferências de geração e NoThinking ficam em `~/Axion/prefs.json` e viajam por `GET/PUT /api/prefs`. Logou com o mesmo usuário em outro device? **Mesmo estado.**
-- **`/welcome`** — página pública sem login explicando o que é o Axion e como usar.
-- **`/term` arrumado** — a página lia o token da chave errada (`ax_key` vs `ax_tok`) e nunca autenticava; agora autentica e aplica tema/cursor das prefs sincronizadas.
-- **Blur em tudo** — cards de sugestão, bolha do usuário e erros com vidro de verdade.
-- **NoThinking como modo separado** — botão dedicado no composer com pop-up de aviso (modo avançado, consumo de tokens, chance de erro); manda `think:false` real por provedor (Z.AI `thinking:disabled`, NIM `chat_template_kwargs:false`, OpenRouter `reasoning:false`).
-- **AxionAI** — raciocínio visível que escreve, **apaga e reescreve** o próprio texto quando erra, como uma pessoa.
-- **Modo Work** — átomo + logo do OS (Tux, maçã, janela, diabinho BSD).
+- **"Escrevendo…" vivo** — lápis que desenha enquanto a IA pensa; **RevealText**: cada palavra nasce borrada, desce e fica nítida.
+- **Raciocínio Low/Medium/High** — seletor no composer (a temperatura foi pro avançado); o `effort` viaja traduzido por provedor.
+- **AxionAI** — raciocínio visível que escreve, **apaga e reescreve** o próprio texto quando erra, como uma pessoa de verdade.
+- **Liquid Glass configurável** — desfoque, refração, tint, ruído e dispersão cromática na mão; presets Clear/Frosted/Tinted/Chromatic.
+- **Cursor custom** — presets SVG (átomo, neon, mira…) e upload de PNG/JPEG/WEBP/SVG/`.ico`/`.cur`/`.ani`; tamanho e ponto quente ajustáveis.
+- **Sync entre dispositivos** — tema, wallpaper, cursor, persona e gen prefs em `~/Axion/prefs.json`, viajando por `GET/PUT /api/prefs`.
+- **NoThinking como modo separado** — com aviso de avançado; manda `think:false` real por provedor.
+- **Modo Work/Code — agente de verdade** — `RUN:` (terminal com aprovação), `SKILL:` (skills OpenCode), `MCP:` (servidores stdio), compactação de contexto que preserva o system prompt.
 - **LOL-Mode grátis** — roteamento por tarefa com provedores gratuitos (Gemini Flash / NIM / Hydrogen com fallback).
-- **Wallpapers + paleta por visão** — envia PNG do aparelho ou pra nuvem pessoal (`~/Axion/wallpapers`); o modelo de visão extrai uma paleta de 6 cores do wallpaper.
+- **Wallpapers + paleta por visão** — o modelo de visão lê o wallpaper e cria uma paleta de 6 cores no seletor.
+- **`/welcome` e `/term`** — página pública de boas-vindas e terminal real autenticado no navegador.
+- **Axion for Windows nativo** — installer `.exe`/`.msi` (Win64 e Win32) sai pronto na Release; sem Termux, sem WSL na mão.
+
+## Começando (Termux, Android)
+
+Da Release (recomendado):
+
+```bash
+pkg install -y git unzip
+curl -fsSL -o Axion.zip \
+  https://github.com/SuXD-Dev/Axion/releases/latest/download/Axion-latest.zip
+unzip Axion.zip && cd Axion
+bash start.sh                     # setup: deps, llama.cpp, build, modelo, site, sobe tudo
+bash start.sh --add-user SEU-NOME # cria seu acesso (senha pedida no terminal)
+```
+
+Ou do fonte: `git clone` e os mesmos comandos. O start.sh (antes COLD.sh):
+
+| Comando | O que faz |
+| --- | --- |
+| `bash start.sh` | setup completo + build + sobe tudo (site + app) |
+| `bash start.sh --app` | APP ONLY: só API/SSE pro AxionApp, sem web UI |
+| `bash start.sh --run` | só sobe (se já está tudo instalado) |
+| `bash start.sh --tunnel` | também cria túnel público (cloudflared) |
+| `bash start.sh --stop` | para o axiond |
+| `bash start.sh --turbo` | modelo 0.5B (≈4x mais rápido, ~450MB de RAM) |
+| `bash start.sh --add-user/--passwd/--del-user/--list-users` | gestão de acessos |
+| `bash COLD.sh <flag>` | shim de compatibilidade — repassa pro start.sh |
+
+Depois é abrir `http://<ip-do-celular>:<porta>` (ex.: `192.168.1.234:3001`) e entrar com o acesso criado.
+
+> Rebuild do site no aparelho (opcional): `AXION_REBUILD_SITE=1 bash start.sh`
 
 ## Começando (Windows)
 
-Agora tem **Axion for Windows** — sem Termux. O motor (axiond + llama.cpp) roda
-num WSL2 que o instalador configura sozinho; a janela é nativa do Windows.
+Baixe o installer da [última Release](https://github.com/SuXD-Dev/Axion/releases/latest) —
+`*-setup.exe` ou `.msi`, em Win64 e Win32: janela nativa (Tauri 2, Mica/Acrylic, tray)
+que sobe e derruba o daemon no WSL2 sozinha.
+
+Alternativa via WSL2 na mão — PowerShell como administrador, dentro de `axion-windows`:
 
 ```powershell
-# PowerShell como administrador, dentro da pasta axion-windows
 Set-ExecutionPolicy -Scope Process Bypass -Force
 .\install.ps1 -User seuNome
 ```
 
 Depois: dois cliques no atalho **Axion**. Detalhes em `axion-windows/README.md`.
-O ZIP pronto sai no artifact **Axion-Windows** do GitHub Actions.
 
-## Começando (Termux, Android)
+## AxionCode CLI
 
 ```bash
-# dentro do diretório extraído do Axion-V1.zip
-bash start.sh                 # setup completo: deps, llama.cpp, build, modelo, site, sobe tudo
-bash start.sh --app           # APP ONLY: só API/SSE pro AxionApp, SEM web UI
-bash start.sh --add-user nome # cria seu acesso (usuário + senha)
-bash start.sh --run           # só sobe o que já está instalado
-bash start.sh --stop          # para o axiond
-bash install.sh               # só prepara a cozinha (deps + build) sem subir
+axioncode                                    # chat interativo (REPL)
+axioncode "corrija esse teste"               # one-shot
+axioncode providers add nim https://api.exemplo.com/v1 [modelo] [chave]
+axioncode providers                          # lista endpoints custom salvos
+axioncode providers rm nim                   # remove um endpoint
+axioncode --provider nim                     # usa o endpoint salvo
+axioncode models                             # descobre os modelos do endpoint atual
+axioncode "refatora o módulo X" --effort high   # raciocínio low|medium|high
 ```
 
-O start.sh (antes COLD.sh):
+Aceita qualquer provedor OpenAI-compatible (ou o Axion local no axiond) via
+`--base-url`/`--api-key`/`--model` one-off.
 
-1. confere dependências (clang++, sqlite, curl, node para o CLI);
-2. clona e compila o llama.cpp (pin em commit testado) e compila o `axiond`;
-3. baixa o modelo GGUF (se não houver);
-4. instala o site do `axion-site/out/` do pacote em `~/Axion/site`;
-5. sobe o axiond e mostra o mapa completo de chamadas da API.
+## Releases — e destaques escritos pelo GitHub Copilot
 
-Depois é abrir `http://<ip-do-celular>:<porta>` (ex.: `192.168.1.234:3001`), criar o acesso com `bash start.sh --add-user seu-nome` e entrar.
+Toda tag `v*` dispara o [workflow de Release](.github/workflows/release.yml):
+build do site, ZIP completo (Termux/WSL2), installers Windows e a GitHub Release
+com README próprio (instalação + destaques + changelog) montado pelo
+[`scripts/release_body.sh`](scripts/release_body.sh).
 
-> Rebuild do site no aparelho (opcional): `AXION_REBUILD_SITE=1 bash start.sh`
+Para o **Copilot do GitHub escrever os destaques**, a Action oficial
+`github/copilot-release-notes` lê os PRs entre a tag anterior e a nova (estilo em
+[`.github/release-notes-style.md`](.github/release-notes-style.md)). Como ligar:
+
+1. Crie uma **PAT fine-grained** com a permissão **Copilot Requests: Read**
+   (o dono da PAT precisa de licença Copilot ativa);
+2. Salve como secret **`COPILOT_GITHUB_TOKEN`** em
+   Settings → Secrets and variables → Actions.
+
+Sem o secret — ou quando o histórico é de commits diretos, sem PRs — o changelog
+sai dos commits entre as tags (`feat:`/`fix:`/`docs:`…): a release nunca quebra
+por causa das notas. O asset **`Axion-latest.zip`** tem nome fixo, então
+`https://github.com/SuXD-Dev/Axion/releases/latest/download/Axion-latest.zip`
+sempre baixa a versão atual.
 
 ## Estrutura
 
 ```
 start.sh                 # instalador/runner (antes COLD.sh) "faz tudo"
+install.sh               # só prepara a cozinha (deps + build) sem subir
 axion-cpp/
   axiond.cpp            # o servidor inteiro (HTTP, SSE, PTY, gateway, stores)
   web/term.html         # página do terminal (/term)
@@ -80,10 +133,15 @@ axion-site/             # site Next.js (fontes) + out/ (build pronto)
   app/                  # / (chat) e /welcome (público)
   components/           # chat, settings, UI de vidro
   lib/                  # tema, vidro, sync (cloud prefs), API client, chat
-axion/system/           # system prompts em camadas: axion.md (núcleo) + axion_web.md + axion_code.md
+axion/system/           # system prompts em camadas: axion.md + axion_web.md + axion_code.md
 axion/skills/           # skills SKILL.md (padrão OpenCode) — carregam via protocolo "SKILL: <id>"
 axion/mcp.example.json  # exemplo de servidores MCP stdio (~/Axion/mcp.json é a config real)
 axion-code/             # AxionCode CLI (universal)
+axion-windows/          # Axion for Windows via WSL2 (installer PowerShell)
+axion-windows-native/   # app nativo Tauri 2 (Rust + site, Win64/Win32)
+scripts/                # fetch_deps.sh, fetch_fonts.sh, release_body.sh
+.github/                # workflows (release, windows) + release-notes-style.md
+docs/                   # OPENCODE.md, RELEASE-v1.1.md
 ```
 
 ## Modo Code — agente de verdade (v1.1, arquitetura inspirada no OpenCode)
@@ -107,7 +165,7 @@ O modo Work/Code é um agente com ferramentas por protocolo de texto, prompt em 
 | Método | Rota | O que faz |
 | --- | --- | --- |
 | POST | `/api/login` | user+senha → token de 30 dias |
-| POST | `/api/chat` | SSE: chat/work/lol, think, AxionAI erase, persona |
+| POST | `/api/chat` | SSE: chat/work/lol, think, AxionAI erase, persona, `effort` |
 | GET | `/api/health` | versão, modelo, threads, OS |
 | GET/PUT | `/api/prefs` | **sync de preferências do usuário entre dispositivos** |
 | GET/POST/DELETE | `/api/cursors`, `/api/cursor` | cursores custom (upload ≤2MB, teto 24) |

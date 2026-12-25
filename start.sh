@@ -1,7 +1,14 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # ============================================================================
-#  start.sh — Axion V1.0.1 "COLD EDITION" — o script que faz TUDO
+#  start.sh — Axion V1.1.2 "COLD EDITION" — o script que faz TUDO
 #  (antes: COLD.sh — mesmo script, nome novo; o COLD continua sendo a EDIÇÃO)
+#
+#  V1.1.2 (pipeline de Release com notas do Copilot):
+#         · tag v* no GitHub → Actions publica ZIP Termux + installers Windows
+#           com README da release (instalação, destaques e changelog)
+#         · destaques escritos pelo GitHub Copilot quando o secret
+#           COPILOT_GITHUB_TOKEN existir; sem ele, changelog dos commits
+#         · axiond ganha --version; versões coerentes (banner, /api/health, tag)
 #
 #  V1.0.1 (stream que não cai mais + modo APP ONLY):
 #         · axiond 1.0.1: heartbeat SSE, Connection: close honesto, FIN gracioso,
@@ -174,7 +181,7 @@ die()  { printf "  ${R}✗ %s${N}\n" "$1"; exit 1; }
 
 cat << 'BANNER'
      _    ____  __  __
-    / \  |  _ \| \/  |     Axion V1.0.1 — start.sh
+    / \  |  _ \| \/  |     Axion V1.1.2 — start.sh
    / _ \ | | | | |\/| |     backend C++17 · llama.cpp · tudo num binário
   / ___ \| |_| | |  | |     AxionAI v1.0 (pensa escrevendo e APAGA) · AxionCode CLI
  /_/   \_\____/|_|  |_|     por A57 User ~ [suxd@sm-a576b]
