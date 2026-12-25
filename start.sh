@@ -1,7 +1,15 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # ============================================================================
-#  start.sh — Axion V1.1.2 "COLD EDITION" — o script que faz TUDO
+#  start.sh — Axion V1.1.3 "COLD EDITION" — o script que faz TUDO
 #  (antes: COLD.sh — mesmo script, nome novo; o COLD continua sendo a EDIÇÃO)
+#
+#  V1.1.3 (hotfix do install no próprio ~/Axion):
+#         · FIX "cp: cannot stat ~/Axion/axion-code": clonando o repo DIRETO
+#           em ~/Axion (fonte == destino), o rm antes do cp apagava a fonte e
+#           o script morria no meio do install — agora só copia se diferente
+#         · clone git sem axion-site/out/: builda o site do fonte sozinho
+#           (npm install + next build) em vez de morrer na mensagem
+#         · .gitignore cobre models/, site/, llama.cpp/ e *.gguf (repo == ~/Axion)
 #
 #  V1.1.2 (pipeline de Release com notas do Copilot):
 #         · tag v* no GitHub → Actions publica ZIP Termux + installers Windows
@@ -181,7 +189,7 @@ die()  { printf "  ${R}✗ %s${N}\n" "$1"; exit 1; }
 
 cat << 'BANNER'
      _    ____  __  __
-    / \  |  _ \| \/  |     Axion V1.1.2 — start.sh
+    / \  |  _ \| \/  |     Axion V1.1.3 — start.sh
    / _ \ | | | | |\/| |     backend C++17 · llama.cpp · tudo num binário
   / ___ \| |_| | |  | |     AxionAI v1.0 (pensa escrevendo e APAGA) · AxionCode CLI
  /_/   \_\____/|_|  |_|     por A57 User ~ [suxd@sm-a576b]
@@ -327,14 +335,40 @@ fi
   # v0.11.1: o site do pacote SOBRESCREVE o instalado, SEMPRE (bug da v0.10.4:
   # se ~/Axion/site já existia de versão anterior, o site novo NUNCA era
   # instalado — era o "rodei e o site não mudou")
+  # v1.1.3 — repo EM USO direto (clone git == ~/Axion): se as fontes do site
+  # ficaram mais novas que a última instalação (git pull), rebuilda o out/
+  # sozinho — antes o site servido ficava velho sem aviso. O stamp (.axion-
+  # installed-at) evita rebuild injustificado no 1º run do ZIP recém-extraído.
+  STAMP="$AXION_DIR/site/.axion-installed-at"
+  if [ -f "$SRC_DIR/axion-site/out/index.html" ] && command -v npm >/dev/null 2>&1 \
+     && [ -f "$STAMP" ] \
+     && { find "$SRC_DIR/axion-site/app" "$SRC_DIR/axion-site/components" \
+            "$SRC_DIR/axion-site/lib" -newer "$STAMP" -print 2>/dev/null || true; } | grep -q .; then
+    say "fontes do site mudaram desde a última instalação — rebuildando (npm install + next build)..."
+    ( cd "$SRC_DIR/axion-site" \
+      && npm install --no-audit --no-fund >/dev/null 2>&1 \
+      && npx next build ) \
+      || warn "rebuild falhou — na mão: cd axion-site && npm install && npm run build"
+  fi
+  # v1.1.3 — clone git não tem out/ (é artifact de build): se não há site
+  # instalado E o node existe, builda do fonte em vez de morrer na mensagem.
+  if [ ! -f "$SRC_DIR/axion-site/out/index.html" ] && [ ! -f "$AXION_DIR/site/index.html" ] \
+     && [ -f "$SRC_DIR/axion-site/package.json" ] && command -v npm >/dev/null 2>&1; then
+    say "sem out/ no pacote — buildando o site do fonte (npm install + next build)..."
+    ( cd "$SRC_DIR/axion-site" \
+      && npm install --no-audit --no-fund >/dev/null 2>&1 \
+      && npx next build ) \
+      || warn "build do site falhou — na mão: cd axion-site && npm install && npm run build"
+  fi
   if [ -f "$SRC_DIR/axion-site/out/index.html" ]; then
     mkdir -p "$AXION_DIR/site"
     # limpa o antigo, PRESERVANDO site/term/ (xterm.js baixado do CDN)
     find "$AXION_DIR/site" -mindepth 1 -maxdepth 1 -not -name term -exec rm -rf {} +
     cp -r "$SRC_DIR/axion-site/out/." "$AXION_DIR/site/"
+    touch "$STAMP"
     ok "site atualizado pro build do pacote (out/)"
   elif [ ! -f "$AXION_DIR/site/index.html" ]; then
-    die "axion-site/out/ não veio no pacote e não há site instalado"
+    die "sem site: instale nodejs (pkg install nodejs) e rode cd axion-site && npm install && npm run build — ou use o Axion-latest.zip da Release"
   else
     warn "pacote sem axion-site/out/ — mantendo o site já instalado"
   fi
@@ -345,6 +379,7 @@ fi
     if (cd "$SRC_DIR/axion-site" && npm install --no-audit --no-fund >/dev/null 2>&1 && npx next build); then
       find "$AXION_DIR/site" -mindepth 1 -maxdepth 1 -not -name term -exec rm -rf {} +
       cp -r "$SRC_DIR/axion-site/out/." "$AXION_DIR/site/"
+      touch "$STAMP"
       ok "site rebuildado do fonte"
     else
       warn "rebuild do site falhou — mantendo o site que já estava instalado"
@@ -383,8 +418,16 @@ fi
   # ---- AxionCode CLI v0.1 (AxionAI v1.0) — npm i -g se node existir ----
   if [ -d "$SRC_DIR/axion-code" ]; then
     mkdir -p "$AXION_DIR"
-    rm -rf "$AXION_DIR/axion-code"
-    cp -r "$SRC_DIR/axion-code" "$AXION_DIR/axion-code"
+    # v1.1.3 — FIX do "cp: cannot stat ~/Axion/axion-code": clonando o repo
+    # DIRETO em ~/Axion (SRC_DIR == AXION_DIR), o rm antigo apagava a FONTE
+    # antes do cp e o script morria. Só copia quando fonte ≠ destino.
+    _SRC_CLI="$(cd "$SRC_DIR/axion-code" && pwd -P)"
+    _DST_CLI="$(cd "$AXION_DIR" && pwd -P)/axion-code"
+    if [ "$_SRC_CLI" != "$_DST_CLI" ]; then
+      rm -rf "$AXION_DIR/axion-code"
+      cp -r "$SRC_DIR/axion-code" "$AXION_DIR/axion-code"
+    fi
+    unset _SRC_CLI _DST_CLI
     if command -v npm >/dev/null 2>&1; then
       runv "npm i -g (AxionCode CLI → comando 'axioncode')" npm i -g "$AXION_DIR/axion-code" 2>/dev/null \
         && ok "axioncode no PATH (rode 'axioncode' em qualquer projeto)" \

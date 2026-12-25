@@ -7,3 +7,9 @@ axion-cpp/axiond
 axion-cpp/deps/nlohmann/json.hpp
 axion-site/public/fonts/
 axion-site/public/term/xterm.js
+
+# v1.1.3 — artifacts locais quando o repo É o próprio ~/Axion (clone direto p/ uso)
+models/
+site/
+llama.cpp/
+*.gguf
