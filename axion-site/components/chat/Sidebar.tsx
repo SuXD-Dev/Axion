@@ -25,6 +25,8 @@ export interface SidebarProps {
   onOpen: (id: string) => void;
   onDelete: (id: string) => void;
   onMemories: () => void;
+  /** abre a paleta de comandos (Ctrl K) — v1.3 Kurage */
+  onPalette?: () => void;
 }
 
 function SessionItem({
@@ -144,6 +146,21 @@ function SidebarBody(p: SidebarProps & { scope: string }) {
         <Icon name="psychology" size={20} />
         Memórias
       </button>
+      {/* v1.3 Kurage: rótulo mono das conversas + atalho da paleta */}
+      <div className="flex items-center justify-between px-2 pb-1.5">
+        <span className="cp-section" style={{ padding: 0 }}>recentes</span>
+        {p.onPalette && (
+          <button
+            type="button"
+            className="cp-kbd cursor-pointer"
+            onClick={p.onPalette}
+            aria-label="Abrir a paleta de comandos (Ctrl K)"
+            title="Ctrl K — buscar ação ou conversa"
+          >
+            Ctrl K
+          </button>
+        )}
+      </div>
       <LayoutGroup id={p.scope}>
         <div role="list" aria-label="Conversas" className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto">
           {p.sessions.map((s) => (

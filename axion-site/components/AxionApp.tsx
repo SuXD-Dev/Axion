@@ -11,7 +11,7 @@ import { MotionConfig, motion } from "motion/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AtomLogo } from "@/components/AtomLogo";
 import Gate from "@/components/Gate";
-import { AsciiAtom } from "@/components/chat/AsciiAtom";
+import { CommandPalette, type PaletteAction } from "@/components/chat/CommandPalette";
 import { CodeLog } from "@/components/chat/CodeLog";
 import { Composer } from "@/components/chat/Composer";
 import { LolFx } from "@/components/chat/LolFx";
@@ -74,6 +74,7 @@ function Shell() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
 
   const closeSide = useCallback(() => setSideOpen(false), []);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
@@ -87,6 +88,33 @@ function Shell() {
     chat.setMemOpen(true);
   }, [chat.setMemOpen]);
   const openProviders = useCallback(() => openSettings("providers"), [openSettings]);
+  // ações da paleta (Ctrl K) — fecham a paleta antes de rodar (o componente cuida)
+  const paletteActions = useMemo<PaletteAction[]>(
+    () => [
+      { id: "new", label: "Nova conversa", hint: "", icon: "add_comment", run: () => chat.newChat() },
+      { id: "work", label: "Modo Work", hint: chat.mode === "code" ? "ativo" : "terminal", icon: "keyboard", run: () => chat.setMode("code") },
+      { id: "chat", label: "Modo Chat", hint: chat.mode === "chat" ? "ativo" : "padrão", icon: "chat_bubble", run: () => chat.setMode("chat") },
+      { id: "mem", label: "Memórias", hint: "o que ele lembra", icon: "psychology", run: () => { setSideOpen(false); chat.setMemOpen(true); } },
+      { id: "term", label: "/term — terminal livre", hint: "bash", icon: "terminal", run: () => { window.location.href = "/term"; } },
+      { id: "set-models", label: "Ajustes · Modelos", hint: "", icon: "smart_toy", run: () => openSettings("models") },
+      { id: "set-providers", label: "Ajustes · Provedores", hint: "", icon: "cloud", run: () => openSettings("providers") },
+      { id: "set-appearance", label: "Ajustes · Aparência", hint: "", icon: "palette", run: () => openSettings("appearance") },
+      { id: "set-general", label: "Ajustes · Geral", hint: "", icon: "settings", run: () => openSettings("general") },
+    ],
+    [chat.mode, chat.newChat, chat.setMode, chat.setMemOpen, openSettings],
+  );
+
+  // v1.3 Kurage: Ctrl K / ⌘ K abre a paleta de comandos — de qualquer lugar do app
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && (e.key === "k" || e.key === "K")) {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // v1.2 — deep-link: ?settings=models|providers|appearance|general abre os
   // Ajustes na aba certa (o ModelPicker do app Android e atalhos de chat usam)
@@ -146,8 +174,8 @@ function Shell() {
   return (
     <div className="chat-scope relative flex h-[100dvh] w-full overflow-hidden">
       <Wallpaper />
-      {/* modo Code: o fundo vira ondas ASCII animadas (estilo Claude Desktop) */}
-      {chat.mode === "code" && <AsciiAtom color="var(--c-primary)" />}
+      {/* v1.3 Kurage: o mar de águas-vivas É o fundo — no modo Work ele acorda sozinho
+          (evento "axion-workmode"). Sem overlays ASCII por cima: uma linguagem só. */}
       {/* modo LOL: emojis de risada sobem + matiz levemente alterado */}
       <LolFx on={chat.mode === "lol"} />
       <LolAttr on={chat.mode === "lol"} />
@@ -163,6 +191,7 @@ function Shell() {
         onOpen={chat.openSession}
         onDelete={chat.delSession}
         onMemories={openMemories}
+        onPalette={() => setPaletteOpen(true)}
       />
 
       <main className="relative min-w-0 flex-1">
@@ -255,6 +284,16 @@ function Shell() {
         onToast={chat.showToast}
       />
       <Toast message={chat.toast} />
+
+      {/* v1.3 Kurage: a paleta de comandos — ações + conversas recentes (Ctrl K) */}
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        actions={paletteActions}
+        sessions={chat.sessions}
+        sid={chat.sid}
+        onOpenSession={(id) => chat.openSession(id)}
+      />
 
       {chat.auth === "checking" && <Splash />}
       {chat.auth === "open" && <Gate onLogin={chat.unlock} />}

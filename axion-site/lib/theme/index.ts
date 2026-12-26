@@ -95,6 +95,8 @@ export function resolveGlass(pref: GlassPref, env: {
   autoOverride: AutoGlassOverride | null;
 }): GlassTier {
   if (pref === "flat" || env.reduceTransparency || !env.supportsBackdrop) return "flat";
+  // Kurage (v1.3): o padrão é blur — desfoque simples, sem refração nem especular
+  if (pref === "blur") return "blur";
   // aparelho econômico: desfoque fica, refração não
   const lowEnd = env.saveData || env.cores < 2 || (env.memory > 0 && env.memory < 2);
   if (lowEnd || pref === "high" || !env.supportsSvgBackdrop) return "high";
@@ -154,4 +156,4 @@ export function applyTheme(prefs: ThemePrefsLike, mode: Mode, glass: GlassTier):
   if (meta) meta.setAttribute("content", colors.bg);
 }
 
-export const GLASS_TIERS: GlassTier[] = ["flat", "high", "ultra"];
+export const GLASS_TIERS: GlassTier[] = ["blur", "flat", "high", "ultra"];

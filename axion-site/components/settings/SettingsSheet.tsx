@@ -75,6 +75,7 @@ function Hint({ children }: { children: ReactNode }) {
 
 /** por que o vidro está neste nível (em "automático" a resposta vem do aparelho) */
 function glassReason(glass: GlassTier, env: ReturnType<typeof glassEnv>, autoTier: string | null): string {
+  if (glass === "blur") return "desfoque direto, sem refração nem brilho — o padrão Kurage: simples e rápido em qualquer aparelho.";
   if (glass === "ultra") return "medido neste aparelho: o Ultra passa — refração de verdade nas bordas e brilho que segue o dedo.";
   if (glass === "high") {
     return autoTier === "high"

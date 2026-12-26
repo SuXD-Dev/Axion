@@ -1,8 +1,8 @@
 "use client";
 /**
  * Wallpaper do Axion — duas fontes (v0.15):
- *  · SHADER VIVO (padrão): WebGL atrás do vidro — é o conteúdo em movimento que faz o
- *    Liquid Glass aparecer (refração de vidro parado é só blur);
+ *  · SHADER VIVO (padrão, v1.3 Kurage): oceano de águas-vivas ASCII (KurageField,
+ *    canvas 2D) atrás do vidro — é o conteúdo em movimento que faz o blur valer a pena;
  *  · FOTO: PNG/JPEG escolhido no aparelho (fica no navegador, redimensionada) ou enviada
  *    pra nuvem pessoal do Axion (~/Axion/wallpapers, servida pelo axiond com ?key=).
  *    Com foto ativa o WebGL desliga (economia: a foto já é conteúdo de verdade).
@@ -11,7 +11,7 @@ import { useSyncExternalStore } from "react";
 import { getToken } from "@/lib/api";
 import { useTheme } from "@/lib/theme/ThemeProvider";
 import { loadWallpaper, WALLPAPER_EVENT, type WallCloudPhoto, type WallLocalPhoto, type WallpaperChoice } from "@/lib/theme/wallpaper";
-import { WallpaperGL } from "./WallpaperGL";
+import { KurageField } from "./KurageField";
 
 const subscribe = (cb: () => void) => {
   window.addEventListener(WALLPAPER_EVENT, cb);
@@ -38,7 +38,7 @@ function PhotoLayer({ wall }: { wall: WallLocalPhoto | WallCloudPhoto }) {
 export function Wallpaper() {
   const { glass, prefs } = useTheme();
   const wall = useWallpaperChoice();
-  const alive = (glass === "high" || glass === "ultra") && prefs.motion !== "off";
+  const alive = glass !== "flat" && prefs.motion !== "off";
   return (
     <>
       <div className="cold-bg" aria-hidden="true">
@@ -47,7 +47,7 @@ export function Wallpaper() {
         <div className="aurora a3" />
         <div className="grid" />
       </div>
-      {wall.kind === "shader" ? alive && <WallpaperGL /> : <PhotoLayer wall={wall} />}
+      {wall.kind === "shader" ? alive && <KurageField /> : <PhotoLayer wall={wall} />}
     </>
   );
 }

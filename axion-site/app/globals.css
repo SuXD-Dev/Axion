@@ -241,6 +241,27 @@
     background: linear-gradient(var(--glass-fill), var(--glass-fill)) padding-box, var(--glass-edge) border-box;
     box-shadow: var(--glass-shadow);
   }
+  /* BLUR (v1.3 Kurage): o padrão — desfoque simples e sólido, sem refração, sem anel
+     especular, sem brilho seguindo o ponteiro. Vidro direto, como no Kurage Dashboard. */
+  [data-glass="blur"] .glass {
+    background: color-mix(in srgb, var(--c-surface) 72%, transparent);
+    border-color: color-mix(in srgb, var(--c-border) 80%, transparent);
+    -webkit-backdrop-filter: blur(var(--glass-blur));
+    backdrop-filter: blur(var(--glass-blur));
+    box-shadow:
+      0 1px 2px color-mix(in srgb, var(--shadow-ink) var(--shadow-b), transparent),
+      0 10px 34px color-mix(in srgb, var(--shadow-ink) calc(var(--shadow-a) * 0.82), transparent);
+  }
+  [data-glass="blur"] .glass::before,
+  [data-glass="blur"] .glass::after { content: none; }
+  [data-glass="blur"] .glass[data-refract="1"] {
+    -webkit-backdrop-filter: blur(var(--glass-blur));
+    backdrop-filter: blur(var(--glass-blur));
+  }
+  @supports not (backdrop-filter: blur(1px)) {
+    [data-glass="blur"] .glass { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; background: var(--c-surface); }
+  }
+
   [data-glass="high"] .glass,
   [data-glass="ultra"] .glass {
     background: linear-gradient(var(--glass-tint), var(--glass-tint)) padding-box, var(--glass-edge) border-box;
@@ -917,3 +938,69 @@ html[data-vt]::view-transition-new(root) { animation: ax-theme-reveal 0.56s cubi
 }
 .gemini-orb { filter: drop-shadow(0 12px 34px rgba(77,163,255,.45)); animation: ax-floaty 6s ease-in-out infinite; }
 [data-motion="off"] .gemini-orb { animation: none; }
+
+/* ==================================================================
+   v1.3 — KURAGE (Kurage Dashboard vibes): paleta de comandos, hero
+   de tarefas e peças mono. Kurage = água-viva; o mar vive no KurageField.
+   ================================================================== */
+
+/* ---- command palette (Ctrl K) ---- */
+.cp-kbd {
+  display:inline-flex; align-items:center; justify-content:center; min-width:20px; height:20px; padding:0 5px;
+  border-radius:6px; font-family: var(--font-mono); font-size:10.5px; font-weight:600; letter-spacing:.04em;
+  color: var(--mut); border:1px solid var(--line); background: color-mix(in srgb, var(--c-bg2) 62%, transparent);
+  white-space: nowrap;
+}
+.cp-section {
+  font-family: var(--font-mono); font-size:10px; font-weight:700; letter-spacing:.16em; text-transform:uppercase;
+  color: var(--faint); padding: 8px 10px 5px;
+}
+.cp-row {
+  display:flex; align-items:center; gap:10px; width:100%; padding:8.5px 10px; border-radius:11px;
+  font-size:14px; color: var(--mut); cursor:pointer; border:1px solid transparent; text-align:left;
+  transition: background-color .12s ease, color .12s ease, border-color .12s ease;
+}
+.cp-row:hover, .cp-row[data-on="1"] { color: var(--text); background: color-mix(in srgb, var(--c-primary) 13%, transparent); border-color: color-mix(in srgb, var(--c-primary) 30%, transparent); }
+.cp-row[data-on="1"] .cp-hint { color: var(--acc2); }
+.cp-hint { font-family: var(--font-mono); font-size:11px; color: var(--faint); white-space: nowrap; }
+.cp-foot {
+  display:flex; align-items:center; gap:14px; padding:8px 14px; border-top:1px solid;
+  font-family: var(--font-mono); font-size:11px; color: var(--faint);
+}
+
+/* ---- hero Kurage: saudação, manchete de tarefas, chips slash, rodapé ---- */
+.k-eyebrow {
+  display:inline-flex; align-items:center; gap:8px;
+  font-family: var(--font-mono); font-size:13px; letter-spacing:.08em; color: var(--mut);
+}
+.k-dot {
+  width:7px; height:7px; border-radius:50%; background: var(--c-secondary);
+  box-shadow: 0 0 10px var(--c-secondary), 0 0 22px color-mix(in srgb, var(--c-secondary) 55%, transparent);
+  animation: k-beacon 2.6s ease-in-out infinite;
+}
+@keyframes k-beacon { 0%,100% { opacity:.55; transform:scale(1); } 50% { opacity:1; transform:scale(1.25); } }
+[data-motion="off"] .k-dot { animation: none; }
+
+.k-headline {
+  font-family: var(--font-display); font-weight: 350; letter-spacing: -0.045em; line-height: 1.06;
+  font-size: clamp(30px, 5.6vw, 54px); text-wrap: balance; color: var(--c-text);
+}
+.k-headline .k-grad { color: transparent; background: var(--title-grad); -webkit-background-clip: text; background-clip: text; }
+
+.k-chip {
+  display:inline-flex; align-items:center; gap:8px; height:38px; padding:0 16px; border-radius:999px;
+  font-family: var(--font-mono); font-size:13px; letter-spacing:.02em; color: var(--mut); cursor:pointer;
+  border:1px solid var(--line); background: color-mix(in srgb, var(--c-surface) 55%, transparent);
+  transition: color .16s ease, border-color .16s ease, background-color .16s ease, transform .14s cubic-bezier(.2,.8,.2,1);
+}
+.k-chip:hover { color: var(--text); border-color: color-mix(in srgb, var(--c-primary) 45%, transparent); background: color-mix(in srgb, var(--c-primary) 10%, transparent); transform: translateY(-1px); }
+.k-chip:active { transform: scale(.97); }
+.k-chip b { color: var(--acc2); font-weight: 600; }
+
+.k-foot {
+  font-family: var(--font-mono); font-size:11.5px; letter-spacing:.03em; color: var(--mut);
+}
+.k-foot .k-live { color: var(--c-secondary); }
+
+/* chips antigos do hero viram pills mono — mesmo comportamento, cara Kurage */
+.greet-chip { font-family: var(--font-mono); }

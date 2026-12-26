@@ -217,6 +217,17 @@ export function Composer({
               </span>
             )}
             <span className="flex-1" />
+            {/* v1.3 Kurage: dicas de teclado mono, como no Kurage Dashboard */}
+            <span
+              className="mr-0.5 hidden items-center gap-1.5 sm:flex"
+              style={{ color: "var(--faint)" }}
+              aria-hidden="true"
+            >
+              <kbd className="cp-kbd">enter</kbd>
+              <span className="font-mono text-[10.5px]">enviar</span>
+              <kbd className="cp-kbd">shift+enter</kbd>
+              <span className="font-mono text-[10.5px]">nova linha</span>
+            </span>
             <button
               type="button"
               className="model-chip"

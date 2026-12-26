@@ -203,8 +203,8 @@ export function useAxionChat() {
     if (force || c.scrollHeight - c.scrollTop - c.clientHeight < 160) c.scrollTop = c.scrollHeight;
   }, []);
 
-  // v1.2 — o fundo (WallpaperGL) escuta: modo code/Work acelera o átomo e
-  // fortalece o raio do clique. Evento customizado = desacoplado.
+  // v1.2 → v1.3: o fundo (KurageField, o mar de águas-vivas) escuta: modo
+  // code/Work acorda o mar e fortalece o raio do clique. Evento custom = desacoplado.
   useEffect(() => {
     window.dispatchEvent(new CustomEvent("axion-workmode", { detail: mode }));
   }, [mode]);

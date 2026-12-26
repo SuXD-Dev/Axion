@@ -9,7 +9,7 @@ export type FontId =
   | "grotesk" | "geist" | "manrope" | "inter" | "sora"
   | "outfit" | "jakarta" | "dmsans" | "worksans" | "rubik"
   | "nunito" | "plex" | "archivo";
-export type GlassTier = "ultra" | "high" | "flat";
+export type GlassTier = "blur" | "ultra" | "high" | "flat";
 export type GlassPref = GlassTier | "auto";
 export type MotionPref = "full" | "calm" | "off";
 
@@ -28,7 +28,7 @@ export const DEFAULT_PREFS: ThemePrefs = {
   palette: "axion",
   mode: "dark",
   font: "grotesk",
-  glass: "auto",
+  glass: "blur",
   motion: "full",
 };
 
@@ -61,6 +61,7 @@ export const FONT_OPTIONS: Option<FontId>[] = [
 ];
 
 export const GLASS_OPTIONS: Option<GlassPref>[] = [
+  { id: "blur", name: "Blur", desc: "Desfoque simples e sólido — o padrão Kurage: vidro direto, sem refração" },
   { id: "auto", name: "Automático", desc: "O Axion mede o aparelho e escolhe o nível" },
   { id: "ultra", name: "Ultra", desc: "Refração de verdade nas bordas + brilho que segue o dedo" },
   { id: "high", name: "Alto", desc: "Desfoque, saturação e brilho, sem refração" },

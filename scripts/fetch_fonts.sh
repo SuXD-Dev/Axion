@@ -33,10 +33,10 @@ fetch "Nunito:wght@200..1000" Nunito.woff2
 fetch "IBM+Plex+Sans:wght@100..700" IBMPlexSans.woff2
 fetch "Archivo:wght@100..900" Archivo.woff2
 fetch_msr() {
-  NAMES="add,add_comment,blur_on,brightness_auto,casino,chat_bubble,check,check_circle,close,cloud_upload,computer,content_copy,dark_mode,delete,download,file_upload,functions,history_edu,hub,image,key,keyboard,light_mode,logout,menu,mood,mouse,network_check,open_in_new,palette,pointer,power_off,psychology,psychology_alt,restart_alt,route,science,search,send,sentiment_very_satisfied,settings,shield,smart_toy,speed,star,stop_circle,swap_horiz,sync,terminal,travel_explore,tune,wallpaper"
+  NAMES="add,add_comment,blur_on,brightness_auto,casino,chat_bubble,check,check_circle,close,cloud,cloud_upload,computer,content_copy,dark_mode,delete,download,file_upload,functions,history_edu,hub,image,key,keyboard,light_mode,logout,menu,mood,mouse,network_check,open_in_new,palette,pointer,power_off,psychology,psychology_alt,restart_alt,route,science,search,send,sentiment_very_satisfied,settings,shield,smart_toy,speed,star,stop_circle,swap_horiz,sync,terminal,travel_explore,tune,wallpaper"
   css="$(curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -A "$UA" "https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&icon_names=$NAMES&display=block")" \
     || css="$(curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -A "$UA" "https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=block")"
-  url="$(printf '%s\n' "$css" | grep -o 'https://[^)]*\.woff2' | head -1)"
+  url="$(printf '%s\n' "$css" | grep -o 'https://[^)]*' | head -1)"
   [ -n "$url" ] || { echo "FONT_FAIL MaterialSymbolsRounded (sem url woff2)"; return 1; }
   curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o "$OUT/MaterialSymbolsRounded.woff2" "$url"
   printf 'FONT_OK MaterialSymbolsRounded(subset) %s bytes\n' "$(stat -c%s "$OUT/MaterialSymbolsRounded.woff2")"
