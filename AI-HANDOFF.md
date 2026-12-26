@@ -4,6 +4,59 @@
 > **Leia `CLAUDE.md` primeiro — ele vence este arquivo em qualquer conflito.** Este aqui só registra
 > o que foi feito, o que NÃO foi verificado e o que sobrou.
 
+## ⚡ Entrega de 26/dez (v1.2.2): axiond NATIVO no Windows — sem WSL
+
+Contexto do dono: *"PFVR, FAZ O SERVIDOR RODAR NATIVAMENTE NO WINDOWS, EU NÃO
+TENHO WSL NELE E NEM CONSIGO USAR WSL"* + arrumar o README. Os dois fluxos
+Windows anteriores dependiam de WSL2 (windows.yml empacotava fonte pro usuário
+compilar dentro do WSL; o Tauri deixava o motor no WSL). Agora o `axiond.cpp`
+**é** o executável Windows.
+
+**O que mudou:**
+
+| Arquivo | O quê |
+| --- | --- |
+| `axion-cpp/axiond.cpp` | Camada compat `_WIN32` no topo (~L240-420): registry de fds unificando SOCKET/HANDLE (`fd_reg`/`ax_close`), shims `ax_socket/bind/listen/accept/poll/read/write/send/recv/shutdown`, `ax_poll` = select (socket) ou PeekNamedPipe (pipe/ConPTY), ConPTY (`ax_conpty_spawn`/`ax_pty_resize` — CreatePseudoConsole + STARTUPINFOEXW), `ax_spawn_capture`/`ax_spawn_pipes` (CreateProcess com pipes = o fork+dup2 daqui), `win_q` (quoting cmd), `ax_listdir` (FindFirstFileW), `ax_home` (USERPROFILE), `ax_platform`/`ax_host_device` (GetComputerName), `read_pass` via SetConsoleMode, WSAStartup+UTF-8 console no main. TODOS os sites POSIX portados: TermHub (forkpty→ConPTY+PowerShell), MCP (fork/execvp→ax_spawn_pipes, `cmd /c` p/ npx), run_command (bash -c→powershell -Command), curl_req/popen_read (curl.exe nativo, quoting duplas p/ cmd.exe), listener_loop (Winsock2 + SIO_KEEPALIVE_VALS — não há TCP_KEEPIDLE), opendir×3, chmod/mkdir/unlink, localtime_s, uname. **Modo gateway** (`AXION_GATEWAY=1`): sobe SEM GGUF — só provedores; `local_turn` responde erro amigável; health reporta `engine: gateway`. Prompt de identidade des-hardcoded ("um celular… Android + Termux" → `CFG.device` neutro). |
+| `.github/workflows/windows-native-build.yml` (NOVO) | windows-latest + MSVC (`cl /std:c++17 /utf-8 /DAXION_LITERT_DYNAMIC=0`), sqlite3 via vcpkg, **smoke test** (sobe gateway na 3199, bate /api/health, exige `os: Windows*`), zip axiond.exe+site+launcher → artifact |
+| `axion-windows/axion.ps1` | Reescrito NATIVO (start/stop/status/open/restart/log/model/user) — gerencia axiond.exe direto (pid file em ~/Axion), `model <gguf>` opcional, zero WSL |
+| `axion-windows/install.ps1` | **REMOVIDO** (era o instalador WSL) |
+| `axion-windows/README.md` | Reescrito: nativo, modo gateway × modelo local (llama.dll oficial na pasta), tabela de diferenças |
+| `axion/system/axion.md` + `axion_code.md` | Identidade neutra em plataforma; modo Code orienta PowerShell no Windows (`Get-ChildItem` vs `ls -la`) |
+| `README.md` | Badge CI Windows, linha Windows da tabela (nativo sem WSL), seção "Começando (Windows)" reescrita, estrutura atualizada |
+| `axion-site` | intocado nesta sessão (v1.3.2 do ApprovalCard segue) |
+
+**Decisões tomadas (não reabra sem motivo):**
+- **MSVC, não MinGW**: `cl` no windows-latest + vcpkg sqlite3 — sem toolchain
+  externo; `/utf-8` porque o fonte é UTF-8 com acentos.
+- **Gateway é o default do Windows**: GGUF de 1GB no PC do usuário não é o caso
+  principal; provedores via curl.exe cobrem. `--model <gguf>` continua
+  funcionando pra quem quer local (com llama.dll oficial do release do llama.cpp).
+- **`AXION_LITERT_DYNAMIC=0` no Windows**: LiteRT-LM é .so/.a de Linux/Android —
+  no Windows o dispatcher cai fora na compilação (guard já existia).
+- **DANGER[] segue o mesmo**: rm absoluto/sudo/mkfs bloqueiam igual; "sudo" no
+  PowerShell é inócuo mas o regex pega o hábito (defesa em profundidade).
+- Windows nativo não substitui o app Tauri (janela dedicada) — ambos coexistem.
+
+**O que FOI verificado:**
+- `g++ -fsyntax-only` E compilação completa `-c -O2` no Linux (headers
+  llama.cpp@HEAD do repo): **0 erros** — a porta não quebrou o build Linux/Termux.
+- 456 símbolos no .o final; deprecation warnings são os pré-existentes do HEAD.
+
+**O que NÃO foi verificado (seja honesto):**
+- **O .exe NÃO compilou neste sandbox** (sem MSVC/MinGW aqui): quem valida é o
+  workflow `windows-native-build.yml` no push. Erros tipicamente esperáveis na
+  primeira rodada: headers MSVC (io.h vs unistd em cantos que escapei), assinatura
+  `PeekNamedPipe`/HPCON, o `si.lpAttributeList` buffer — se o CI reclamar,
+  conserte no próprio `axiond.cpp` (a camada é toda lá).
+- Smoke test de gateway assume que `PROVS->init` funciona sem providers.json
+  (deve — cria vazio) e que health não exige modelo.
+- `/term` ConPTY: não rodou — ConPTY exige Win10 1809+ (ax_conpty_ok degrada
+  com erro amigável).
+- run_command no Windows não devolve código de saída real do processo (0/124);
+  se o modelo reclamar de exit code, capture via `ax_spawn_capture` no futuro.
+- O zip usa o site `out/` do build do próprio workflow — Release com asset fixo
+  ainda não foi configurada (artifact via Actions por enquanto).
+
 ## ⚡ Entrega de 26/dez (v1.3.2): ApprovalCard — fila de aprovação como card de verdade
 
 Contexto: o dono trouxe do Threads duas listas de "8 modern shadcn/React UI

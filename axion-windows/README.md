@@ -1,57 +1,59 @@
-# Axion for Windows
+# Axion for Windows (nativo — sem WSL)
 
-Versão **Windows-only** do Axion: o mesmo backend C++ (axiond + llama.cpp), o mesmo
-site e o mesmo app — sem Termux, sem celular. O motor roda num Linux invisível
-(WSL2, já vem no Windows) e a janela é nativa do Windows.
+O mesmo backend C++ (`axiond`) rodando **direto no Windows 10/11**, sem Termux,
+sem WSL, sem Linux invisível: Winsock2 pros sockets, ConPTY pro terminal web,
+`curl.exe` (que já vem no Windows) pro gateway de provedores.
 
-## Instalar (uma vez, ~10 min)
+## Como pegar
 
-1. Baixe e extraia o ZIP do Axion (ou clone este repositório).
-2. Abra o PowerShell **como administrador** na pasta `axion-windows`.
-3. Rode:
+Baixe o artefato **Axion-Windows-Native** em
+`github.com/SuXD-Dev/Axion/actions` (workflow "Windows native build"), extraia
+o ZIP e pronto. Conteúdo:
 
-```powershell
-Set-ExecutionPolicy -Scope Process Bypass -Force
-.\install.ps1 -User seuNome
+```
+Axion/
+  axiond.exe      o servidor inteiro (HTTP + API + SSE + /term + memórias)
+  site/           o Next.js pré-compilado (estático)
+  Axion.cmd       dois cliques e abre
+  axion.ps1       start | stop | status | open | restart | log | model | user
+  README.md
 ```
 
-- `-Turbo` usa o modelo 0.5B (mais leve, mais rápido).
-- `-Distro Ubuntu-24.04` se você já usa outra distro.
-- O instalador cria o atalho **Axion** na área de trabalho.
+## Como usar
 
-## Usar
-
-- **Dois cliques no atalho** — sobe o servidor e abre a janela do app.
-- Ou pela linha de comando, na pasta `axion-windows`:
+1. **Dois cliques no `Axion.cmd`** — sobe o servidor e abre o app.
+2. Primeira vez: crie seu usuário — PowerShell na pasta extraída:
 
 ```powershell
-.\axion.ps1 start    # sobe o axiond (WSL2) e espera o health
-.\axion.ps1 open     # abre a janela (Edge em modo app)
-.\axion.ps1 status   # online/offline
-.\axion.ps1 log      # últimas 80 linhas do log
-.\axion.ps1 stop     # para o servidor
-.\axion.ps1 update   # git pull + recompila
+.\axion.ps1 user seu-nome        # pede a senha escondida
+.\axion.ps1 start                # sobe em http://127.0.0.1:3001
 ```
 
-## Onde ficam as coisas
+## Modo gateway (padrão) × modelo local
 
-| O quê | Onde |
-| --- | --- |
-| código | `\\wsl$\Ubuntu\home\<você>\axion-src` |
-| dados (sessões, memórias, prefs) | `\\wsl$\Ubuntu\home\<você>\Axion` |
-| modelo GGUF | `~/Axion/models/` dentro do WSL |
-| log | `~/Axion/axiond.log` |
+O Windows sobe em **modo gateway**: sem GGUF, o chat roteia pros provedores
+(Gemini, OpenAI-compatible, OpenRouter, Z.AI, Anthropic...) que você cadastra
+com chave pelo próprio site (**Provedores**). O `curl.exe` nativo faz a rede.
 
-## Requisitos
+Quer modelo **local**? Baixe um `.gguf` e:
 
-- Windows 10 2004+ ou Windows 11, 64 bits.
-- 8 GB de RAM (o modelo 1.5B Q4 usa ~1,5 GB; o 0.5B, ~600 MB).
-- WSL2 (o instalador ativa sozinho; pode pedir reinício).
+```powershell
+.\axion.ps1 model C:\modelos\qwen2.5-1.5b-instruct-q4_k_m.gguf
+```
 
-## Por que WSL2 e não um .exe nativo?
+O motor local no Windows usa a `llama.cpp` oficial — baixe a `llama.dll` +
+`ggml*.dll` do release do [llama.cpp](https://github.com/ggml-org/llama.cpp)
+(build Windows) e coloque na mesma pasta do `axiond.exe`.
 
-O axiond é C++17 com terminal real (PTY), `fork`, sockets POSIX e llama.cpp.
-Um porte nativo para Win32/ConPTY é possível, mas é um projeto separado — o
-WSL2 entrega **hoje** o mesmo binário, o mesmo site e o mesmo app, com build
-feito pelo CI e zero manutenção de duas bases de código. O roadmap nativo está
-em `docs/OPENCODE.md` (seção "Windows nativo").
+## O que muda do Linux/Termux
+
+| | Linux/Termux | Windows nativo |
+|---|---|---|
+| Terminal `/term` | forkpty + bash | ConPTY + PowerShell (xterm.js igual) |
+| `RUN:` no modo Code | bash -c | powershell -Command |
+| Rede (provedores/busca) | curl do sistema | curl.exe (vem no Win10+) |
+| Modelo local | .gguf (default) | gateway por padrão; .gguf opcional (--model) |
+| Comandos bloqueados | DANGER[] (sudo, mkfs…) | mesmo DANGER[] (rm absoluto etc.) |
+
+A fila de aprovação (`RUN:`/`MCP:`), skills, memórias, prefs, wallpapers e o
+resto da API são idênticos — é o mesmo `axiond.cpp`.

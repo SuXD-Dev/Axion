@@ -1,17 +1,21 @@
 // axiond.cpp — Axion v0.10 — backend C++17 (substitui o servidor Python).
 //
 // O QUE É: um único binário C++ que faz TUDO:
-//   · HTTP server (sockets POSIX, threads) servindo o site Next estático
+//   · HTTP server (sockets, threads) servindo o site Next estático
 //   · API JSON: sessões, login user/pass (Bearer), memórias, health
 //   · SSE streaming token a token chamando o llama.cpp (libllama embutida)
 //   · Modo CODE (protocolo RUN:) com bloqueio de comandos perigosos + PTY
-//   · /term — terminal web REAL (bash num PTY via /dev/ptmx) p/ xterm.js
+//   · /term — terminal web REAL (bash num PTY) p/ xterm.js
+//     · Windows 10+ nativo (sem WSL): ConPTY pro /term, CreateProcess pro
+//       RUN:/MCP:, Winsock2 pros sockets, curl.exe pro gateway (vem no SO)
 //   · Memórias entre chats (extração automática + SQLite FTS5 p/ busca)
-//   · Busca web (DuckDuckGo html + r.jina.ai como fallback de leitura)
+//   · Busca web (Bing/Wikipedia html + r.jina.ai como fallback de leitura)
 //
 // BUILD:  g++ -std=c++17 -O2 axiond.cpp -o axiond \
 //           -I<llama.cpp>/include -I<llama.cpp>/ggml/include \
 //           build/bin/libllama.so ... (ver COLD.sh / build.sh)
+// BUILD (Windows): ver axion-windows/build.bat (MSVC ou MinGW) — a camada
+//           _WIN32 aqui embaixo cuida de todo o POSIX que não existe lá.
 //
 // SPDX-License-Identifier: MIT
 #include <algorithm>
@@ -20,7 +24,6 @@
 #include <condition_variable>
 #include <csignal>
 #include <cctype>
-#include <dirent.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -33,20 +36,29 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <netinet/in.h>
-#include <netinet/tcp.h>   // v1.0.1: TCP_NODELAY/KEEPIDLE na conexão aceita
 #include <nlohmann/json.hpp>
-#include <pthread.h>
-#include <poll.h>
-#include <pwd.h>
 #include <queue>
 #include <regex>
 #include <set>
-#include <signal.h>
 #include <sqlite3.h>
 #include <sstream>
 
 #include <string>
+#include <thread>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+#ifndef _WIN32
+// ------------------------------------------------------------------ POSIX
+#include <dirent.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>   // v1.0.1: TCP_NODELAY/KEEPIDLE na conexão aceita
+#include <pthread.h>
+#include <poll.h>
+#include <pwd.h>
+#include <signal.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -54,15 +66,491 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <termios.h>
-#include <thread>
 #include <unistd.h>
-#include <unordered_map>
-#include <unordered_set>
-#include <utility>
-#include <vector>
 
 #ifdef __linux__
 #include <pty.h>          // forkpty — terminal web de verdade
+#endif
+
+#else
+// ================================================================== WINDOWS
+// Camada compat: o axiond é POSIX de coração (nasceu no Termux). Aqui vivem os
+// shims que fazem o MESMO código-fonte compilar/rodar nativo no Windows 10+,
+// SEM WSL. Regras da casa:
+//   · Tudo que é fd de processo/pipe vira um índice no registry FD_MAP (SOCKET
+//     e HANDLE não cabem no mesmo int, e o código acima usa `int` pra tudo).
+//   · poll() em socket usa Winsock2::select; poll() em HANDLE de pipe usa
+//     PeekNamedPipe (bytes disponíveis) — o idioma do Windows.
+//   · Rede do gateway segue por curl.exe via CreateProcess (idêntico ao fluxo
+//     POSIX com fork+execlp: o -K com a chave fora do argv funciona igual).
+//   · /term usa ConPTY (CreatePseudoConsole) + powershell/cmd no lugar de
+//     forkpty+bash — xterm.js não sabe a diferença, VT é VT.
+//   · O modelo local (llama.cpp) linka NORMALMENTE no Windows (a libllama
+//     compila nativa) — mas o servidor também sobe em MODO GATEWAY (sem GGUF,
+//     só provedores) quando não há modelo: o Windows do usuário não precisa
+//     de GGUF pra usar o Axion com os provedores da rede.
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <conio.h>
+#include <direct.h>       // _getcwd
+#include <io.h>           // _open/_close/_write
+#pragma comment(lib, "ws2_32.lib")
+
+typedef int socklen_t;
+#define MSG_NOSIGNAL    0
+#define SHUT_WR         SD_SEND
+#define STDERR_FILENO   2
+#define STDOUT_FILENO   1
+#define STDIN_FILENO    0
+typedef int pid_t;
+
+// ---- util Win (UTF-8 ⇄ UTF-16: argv/ambiente/console no Windows é wide) ----
+static std::wstring to_wide(const std::string& s) {
+    if (s.empty()) return std::wstring();
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
+    std::wstring w((size_t)n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), &w[0], n);
+    return w;
+}
+static std::string to_utf8(const std::wstring& w) {
+    if (w.empty()) return std::string();
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    std::string s((size_t)n, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), &s[0], n, nullptr, nullptr);
+    return s;
+}
+
+// ---- registry de fds: 1..N; SOCKET e HANDLE moram na mesma tabela --------
+// O código POSIX trata fd como int opaco e fecha com close(). Aqui TODO fd
+// (socket aceito, pipe, PTY) entra na tabela e o int que circula é o id dela —
+// o valor cru de SOCKET nunca aparece, então nunca há colisão.
+struct WinFd {
+    enum Kind { K_SOCK, K_PIPE, K_PTY } kind;
+    SOCKET sock = INVALID_SOCKET;
+    HANDLE rd = nullptr, wr = nullptr;   // K_PIPE/K_PTY: leitura/escrita
+    HANDLE proc = nullptr;               // processo dono (kill/espera)
+    HPCON con = nullptr;                 // K_PTY: pseudoconsole (resize/kill)
+};
+static std::unordered_map<int, WinFd> g_fdmap;
+static std::mutex g_fdmap_m;
+static std::atomic<int> g_fd_next{100};
+static int fd_reg(WinFd f) {
+    std::lock_guard<std::mutex> lk(g_fdmap_m);
+    int id = g_fd_next.fetch_add(1);
+    g_fdmap[id] = std::move(f);
+    return id;
+}
+static bool fd_lookup(int fd, WinFd& out) {
+    if (fd < 0) return false;
+    std::lock_guard<std::mutex> lk(g_fdmap_m);
+    auto it = g_fdmap.find(fd);
+    if (it == g_fdmap.end()) return false;
+    out = it->second;
+    return true;
+}
+static void fd_drop(int fd) {
+    std::lock_guard<std::mutex> lk(g_fdmap_m);
+    g_fdmap.erase(fd);
+}
+
+// ---- sockets/server: ax_socket/ax_bind/ax_listen/ax_accept/ax_close -------
+inline int ax_socket(int af, int type, int proto) {
+    SOCKET s = ::socket(af, type, proto);
+    if (s == INVALID_SOCKET) return -1;
+    return fd_reg(WinFd{WinFd::K_SOCK, s, nullptr, nullptr, nullptr});
+}
+inline int ax_setsockopt(int fd, int lvl, int opt, const char* v, int len) {
+    WinFd f;
+    if (!fd_lookup(fd, f) || f.kind != WinFd::K_SOCK) return -1;
+    return ::setsockopt(f.sock, lvl, opt, v, len);
+}
+inline int ax_bind(int fd, const struct sockaddr_in* a, int len) {
+    WinFd f;
+    if (!fd_lookup(fd, f)) return -1;
+    return ::bind(f.sock, (const sockaddr*)a, len);
+}
+inline int ax_listen(int fd, int backlog) {
+    WinFd f;
+    if (!fd_lookup(fd, f)) return -1;
+    return ::listen(f.sock, backlog);
+}
+inline int ax_accept(int fd) {
+    WinFd f;
+    if (!fd_lookup(fd, f)) return -1;
+    SOCKET c = ::accept(f.sock, nullptr, nullptr);
+    if (c == INVALID_SOCKET) return -1;
+    return fd_reg(WinFd{WinFd::K_SOCK, c, nullptr, nullptr, nullptr});
+}
+inline int ax_close(int fd) {
+    WinFd f;
+    if (!fd_lookup(fd, f)) return -1;
+    fd_drop(fd);
+    if (f.kind == WinFd::K_SOCK) { ::closesocket(f.sock); return 0; }
+    if (f.kind == WinFd::K_PTY && f.con) { ClosePseudoConsole(f.con); f.con = nullptr; }
+    if (f.rd) CloseHandle(f.rd);
+    if (f.wr && f.wr != f.rd) CloseHandle(f.wr);
+    return 0;
+}
+inline int ax_shutdown_wr(int fd) {
+    WinFd f;
+    if (!fd_lookup(fd, f)) return -1;
+    return f.kind == WinFd::K_SOCK ? ::shutdown(f.sock, SD_SEND) : -1;
+}
+
+// ---- poll/read/write/send/recv (fd do registry: socket OU pipe) ------------
+struct ax_pollfd { int fd; short events; short revents; };
+#define AX_POLLIN 0x0001
+static int ax_poll(ax_pollfd* pf, int n, int timeout_ms) {
+    if (n != 1) return -1;                     // o axiond só usa poll de 1 fd
+    WinFd f;
+    if (!fd_lookup(pf->fd, f)) return -1;
+    pf->revents = 0;
+    if (f.kind == WinFd::K_SOCK) {
+        fd_set rs; FD_ZERO(&rs); FD_SET(f.sock, &rs);
+        struct timeval tv{timeout_ms / 1000, (timeout_ms % 1000) * 1000};
+        int rc = ::select(0, &rs, nullptr, nullptr, &tv);
+        if (rc > 0 && FD_ISSET(f.sock, &rs)) { pf->revents = AX_POLLIN; return 1; }
+        return rc < 0 ? -1 : 0;
+    }
+    char peek[16]; DWORD got = 0;   // pipe/PTY: bytes esperando pra ler?
+    if (!PeekNamedPipe(f.rd, peek, sizeof peek, &got, nullptr, nullptr)) return 0;
+    if (got > 0) { pf->revents = AX_POLLIN; return 1; }
+    return 0;
+}
+static int ax_read(int fd, char* buf, size_t len) {
+    WinFd f;
+    if (!fd_lookup(fd, f)) return -1;
+    if (f.kind == WinFd::K_SOCK) return ::recv(f.sock, buf, (int)len, 0);
+    DWORD got = 0;
+    if (!ReadFile(f.rd, buf, (DWORD)len, &got, nullptr)) return -1;
+    return (int)got;
+}
+static int ax_write(int fd, const char* buf, size_t len) {
+    WinFd f;
+    if (!fd_lookup(fd, f)) return -1;
+    if (f.kind == WinFd::K_SOCK) return ::send(f.sock, buf, (int)len, 0);
+    DWORD put = 0;
+    if (!WriteFile(f.wr, buf, (DWORD)len, &put, nullptr)) return -1;
+    return (int)put;
+}
+#define ax_send(fd, b, l, f)  ax_write(fd, (const char*)(b), (size_t)(l))
+#define ax_recv(fd, b, l, f)  ax_read(fd, (char*)(b), (size_t)(l))
+
+// ---- processos: pid "de mentira" = fd K_PTY/K_PIPE dono do HANDLE --------
+static bool ax_proc_alive(int fd) {
+    WinFd f;
+    if (!fd_lookup(fd, f) || !f.proc) return false;
+    DWORD ec = 0;
+    return GetExitCodeProcess(f.proc, &ec) && ec == STILL_ACTIVE;
+}
+static void ax_proc_kill(int fd) {   // kill -9 + reaping, idioma Windows
+    WinFd f;
+    if (fd_lookup(fd, f) && f.proc) {
+        TerminateProcess(f.proc, 1);
+        WaitForSingleObject(f.proc, 5000);
+    }
+}
+
+// ---- ConPTY: /term com terminal DE VERDADE no Windows --------------------
+// CreatePseudoConsole + powershell: o xterm.js fala VT100/UTF-8 e o ConPTY
+// traduz — mesma experiência do forkpty+bash no Termux.
+static bool ax_conpty_ok() {
+    HMODULE k = GetModuleHandleW(L"kernel32.dll");
+    return k && GetProcAddress(k, "CreatePseudoConsole") != nullptr;
+}
+// spawna o shell no ConPTY; devolve fd do "master" (leitura+escrita) e o
+// processo vira dono do fd (ax_proc_alive/ax_proc_kill funcionam nele). -1 = falhou.
+static int ax_conpty_spawn(const std::string& cmdline, const std::string& cwd,
+                           int cols, int rows);
+static bool ax_pty_resize(int fd, int cols, int rows);
+
+// pipe() de mentira: par de fds no registry (os dois lados apontam pro mesmo
+// registro — fechar UMA vez fecha o registro inteiro)
+struct AxPipe { int rd, wr; };
+static bool ax_pipe(AxPipe* out) {
+    HANDLE r = nullptr, w = nullptr;
+    SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
+    if (!CreatePipe(&r, &w, &sa, 0)) return false;
+    out->rd = fd_reg(WinFd{WinFd::K_PIPE, 0, r, w, nullptr});
+    out->wr = out->rd;   // mesmo registro: fechar UMA vez só (sem dup de tabela)
+    return true;
+}
+
+// quoting cmd.exe: caminhos com espaço (C:\Users\...) precisam de aspas
+static std::string win_q(const std::string& s) {
+    std::string out = "\"";
+    for (char c : s) {
+        if (c == '"') out += '\\';
+        out += c;
+    }
+    return out + "\"";
+}
+// CreateProcess com stdout/stderr capturados (o "popen" daqui)
+static bool ax_spawn_capture(const std::string& cmdline, AxPipe* out_p,
+                             AxPipe* err_p, const std::string& cwd = "");
+// CreateProcess com stdin E stdout em pipes (MCP stdio)
+static bool ax_spawn_pipes(const std::string& cmdline, AxPipe* in_p,
+                           AxPipe* out_p, const std::string& cwd = "");
+
+// ---- shims de filesystem/ambiente (o resto do código usa POSIX direto) ----
+// mkdir/chmod/unlink/opendir/stat: o Windows tem _mkdir/_stat/_unlink e a
+// ACL cuida do "0600" (não há chmod); opendir vira FindFirstFileW.
+#define S_ISDIR(m)  (((m) & _S_IFDIR) != 0)
+inline int ax_mkdir(const char* p, int) { return ::_mkdir(p); }         // ignora modo
+inline int ax_chmod(const char*, int) { return 0; }                     // ACL já fecha
+inline int ax_unlink(const char* p) { return ::_unlink(p); }
+inline int ax_rename(const char* a, const char* b) { return ::rename(a, b); }
+struct ax_dirent { std::string d_name; };
+// lista diretório: mesmo contrato de list_dir/list_subdirs (nomes, sem . ..)
+static std::vector<std::string> ax_listdir(const std::string& d);
+#endif // _WIN32
+
+#ifndef _WIN32
+// ---- gêmeos POSIX dos shims: no Windows o registry resolve; aqui é direto --
+struct ax_pollfd { int fd; short events; short revents; };
+#define AX_POLLIN POLLIN
+static int ax_poll(ax_pollfd* p, int n, int ms) {
+    struct pollfd x{p->fd, p->events, 0};
+    int rc = ::poll(&x, n, ms);
+    p->revents = x.revents;
+    return rc;
+}
+static int ax_read(int fd, char* buf, size_t len) { return (int)::read(fd, buf, len); }
+static int ax_write(int fd, const char* buf, size_t len) { return (int)::write(fd, buf, len); }
+static int ax_socket(int af, int t, int p) { return ::socket(af, t, p); }
+static int ax_setsockopt(int fd, int l, int o, const char* v, int len) { return ::setsockopt(fd, l, o, v, len); }
+static int ax_bind(int fd, const struct sockaddr_in* a, int len) { return ::bind(fd, (const sockaddr*)a, len); }
+static int ax_listen(int fd, int b) { return ::listen(fd, b); }
+static int ax_accept(int fd) { return ::accept(fd, nullptr, nullptr); }
+static int ax_close(int fd) { return ::close(fd); }
+static int ax_shutdown_wr(int fd) { return ::shutdown(fd, SHUT_WR); }
+#define ax_send(fd, b, l, f)  ::send(fd, b, l, MSG_NOSIGNAL)
+#define ax_recv(fd, b, l, f)  ::recv(fd, b, l, 0)
+static bool ax_proc_alive(int pid) { return pid <= 0 || ::kill(pid, 0) == 0; }
+static void ax_proc_kill(int pid) { if (pid > 0) { ::kill(pid, SIGKILL); int st; ::waitpid(pid, &st, 0); } }
+struct AxPipe { int rd, wr; };
+static bool ax_pipe(AxPipe* out) { int p[2]; if (::pipe(p) != 0) return false; out->rd = p[0]; out->wr = p[1]; return true; }
+#define ax_mkdir(p, m)      ::mkdir(p, m)
+#define ax_chmod(p, m)      ::chmod(p, m)
+#define ax_unlink(p)        ::unlink(p)
+#define ax_rename(a, b)     ::rename(a, b)
+static std::vector<std::string> ax_listdir(const std::string& d) {
+    std::vector<std::string> out;
+    DIR* dp = ::opendir(d.c_str());
+    if (!dp) return out;
+    while (auto* e = ::readdir(dp)) {
+        std::string n = e->d_name;
+        if (n != "." && n != "..") out.push_back(n);
+    }
+    ::closedir(dp);
+    return out;
+}
+static std::string ax_home() {
+    if (const char* h = ::getenv("HOME"); h && *h) return h;
+    if (passwd* pw = ::getpwuid(::getuid()); pw && pw->pw_dir) return pw->pw_dir;
+    return ".";
+}
+static int ax_getpid() { return (int)::getpid(); }
+static void ax_sleep_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+static std::string ax_platform() {
+    struct utsname un{};
+    return ::uname(&un) == 0 ? std::string(un.sysname) + " " + un.machine
+                             : std::string("desconhecido");
+}
+// dispositivo pro system prompt: Android (getprop) → Termux (uname) → desktop.
+// (trim() ainda não existe neste ponto do arquivo: strippa na mão)
+static std::string ax_str_strip(const char* p) {
+    std::string s = p ? p : "";
+    size_t a = s.find_first_not_of(" \t\r\n");
+    if (a == std::string::npos) return "";
+    size_t b = s.find_last_not_of(" \t\r\n");
+    return s.substr(a, b - a + 1);
+}
+static std::string ax_host_device() {
+    FILE* gp = ::popen("getprop ro.product.model 2>/dev/null", "r");
+    char db[128] = {0};
+    if (gp) {
+        if (::fgets(db, sizeof db, gp)) {
+            std::string m = ax_str_strip(db);
+            if (!m.empty()) {
+                FILE* gp2 = ::popen("getprop ro.product.brand 2>/dev/null", "r");
+                std::string brand;
+                if (gp2) {
+                    char bb[128] = {0};
+                    if (::fgets(bb, sizeof bb, gp2)) brand = ax_str_strip(bb);
+                    ::pclose(gp2);
+                }
+                return (brand.empty() || brand == "tablet" ? "" : brand + " ") + m + " (Termux no Android)";
+            }
+        }
+        ::pclose(gp);
+    }
+    struct utsname un;
+    if (::uname(&un) == 0) return std::string(un.machine) + " (Termux)";
+    return "desconhecido";
+}
+#endif
+#ifdef _WIN32
+static std::string ax_home() {
+    if (const char* h = ::getenv("USERPROFILE"); h && *h) return h;
+    if (const char* h = ::getenv("HOME"); h && *h) return h;   // git-bash etc.
+    return ".";
+}
+static int ax_getpid() { return (int)GetCurrentProcessId(); }
+static void ax_sleep_ms(int ms) { Sleep(ms); }
+static std::string ax_platform() {
+    // Windows: nome do SO + arch de compile-time (bom o bastante pro health)
+#if defined(_M_X64) || defined(__x86_64__)
+    return "Windows x64";
+#elif defined(_M_ARM64) || defined(__aarch64__)
+    return "Windows ARM64";
+#elif defined(_M_IX86) || defined(__i386__)
+    return "Windows x86";
+#else
+    return "Windows";
+#endif
+}
+// dispositivo pro system prompt: nome do computador + SO (PowerShell nativo)
+static std::string ax_host_device() {
+    char buf[MAX_COMPUTERNAME_LENGTH + 1] = {0};
+    DWORD sz = sizeof buf;
+    std::string name = GetComputerNameA(buf, &sz) ? std::string(buf, sz) : "Windows";
+    return name + " (" + ax_platform() + ", Windows nativo)";
+}
+
+// ---- implementações Windows (declarações lá em cima) ----------------------
+static std::vector<std::string> ax_listdir(const std::string& d) {
+    std::vector<std::string> out;
+    std::wstring pat = to_wide(d) + L"\\*";
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pat.c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return out;
+    do {
+        std::wstring n = fd.cFileName;
+        if (n != L"." && n != L"..") out.push_back(to_utf8(n));
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+// núcleo CreateProcess: cmdline única + handles herdados → pipes
+static bool ax_create_proc(const std::string& cmdline, HANDLE in_rd, HANDLE out_wr,
+                           HANDLE err_wr, HANDLE* proc_out, const std::string& cwd) {
+    STARTUPINFOW si{}; si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    // handles de stdin/stdout/stderr precisam ser MARCADOS herdáveis
+    if (in_rd)   SetHandleInformation(in_rd, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+    if (out_wr)  SetHandleInformation(out_wr, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+    if (err_wr)  SetHandleInformation(err_wr, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+    si.dwFlags |= STARTF_USESTDHANDLES;
+    si.hStdInput  = in_rd  ? in_rd  : GetStdHandle(STD_INPUT_HANDLE);
+    si.hStdOutput = out_wr ? out_wr : GetStdHandle(STD_OUTPUT_HANDLE);
+    si.hStdError  = err_wr ? err_wr : si.hStdOutput;
+    std::wstring cmd = to_wide(cmdline);
+    std::wstring wdir = to_wide(cwd);
+    BOOL ok = CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, TRUE,
+                             CREATE_NO_WINDOW, nullptr,
+                             wdir.empty() ? nullptr : wdir.c_str(), &si, &pi);
+    if (!ok) return false;
+    CloseHandle(pi.hThread);       // só o de processo interessa (espera/kill)
+    *proc_out = pi.hProcess;
+    return true;
+}
+
+// stdout+stderr capturados (o fork+dup2 do run_command/curl_req/popen_read)
+static bool ax_spawn_capture(const std::string& cmdline, AxPipe* out_p,
+                             AxPipe* err_p, const std::string& cwd) {
+    // pipes nativos (não do registry: os dois lados pertencem ao processo)
+    SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
+    HANDLE o_r = nullptr, o_w = nullptr, e_r = nullptr, e_w = nullptr;
+    if (!CreatePipe(&o_r, &o_w, &sa, 0)) return false;
+    if (!CreatePipe(&e_r, &e_w, &sa, 0)) { CloseHandle(o_r); CloseHandle(o_w); return false; }
+    HANDLE proc = nullptr;
+    if (!ax_create_proc(cmdline, nullptr, o_w, e_w, &proc, cwd)) {
+        CloseHandle(o_r); CloseHandle(o_w); CloseHandle(e_r); CloseHandle(e_w);
+        return false;
+    }
+    CloseHandle(o_w); CloseHandle(e_w);   // nossos duplicatas do lado escrita
+    out_p->rd = fd_reg(WinFd{WinFd::K_PIPE, 0, o_r, nullptr, proc});
+    out_p->wr = -1;
+    err_p->rd = fd_reg(WinFd{WinFd::K_PIPE, 0, e_r, nullptr, proc});
+    err_p->wr = -1;
+    return true;
+}
+
+// stdin E stdout em pipes (MCP stdio; o fork+dup2 dos dois lados)
+static bool ax_spawn_pipes(const std::string& cmdline, AxPipe* in_p,
+                           AxPipe* out_p, const std::string& cwd) {
+    SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
+    HANDLE i_r = nullptr, i_w = nullptr, o_r = nullptr, o_w = nullptr;
+    if (!CreatePipe(&i_r, &i_w, &sa, 0)) return false;
+    if (!CreatePipe(&o_r, &o_w, &sa, 0)) { CloseHandle(i_r); CloseHandle(i_w); return false; }
+    HANDLE proc = nullptr;
+    if (!ax_create_proc(cmdline, i_r, o_w, o_w, &proc, cwd)) {
+        CloseHandle(i_r); CloseHandle(i_w); CloseHandle(o_r); CloseHandle(o_w);
+        return false;
+    }
+    CloseHandle(i_r); CloseHandle(o_w);   // lados do filho morrem com o processo
+    in_p->rd  = -1;
+    in_p->wr  = fd_reg(WinFd{WinFd::K_PIPE, 0, nullptr, i_w, proc});
+    out_p->rd = fd_reg(WinFd{WinFd::K_PIPE, 0, o_r, nullptr, proc});
+    out_p->wr = -1;
+    return true;
+}
+
+// ConPTY: o "forkpty" do Windows. powershell -i dentro de pseudoconsole;
+// fd devolvido lê (saída do shell) e escreve (teclado) no mesmo registro.
+static int ax_conpty_spawn(const std::string& cmdline, const std::string& cwd,
+                           int cols, int rows) {
+    if (!ax_conpty_ok()) return -1;
+    HPCON con = nullptr;
+    HANDLE in_rd = nullptr, in_wr = nullptr, out_rd = nullptr, out_wr = nullptr;
+    SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
+    COORD sz{(short)std::max(10, std::min(cols, 500)), (short)std::max(4, std::min(rows, 200))};
+    if (CreatePipe(&in_rd, &in_wr, &sa, 0) || CreatePipe(&out_rd, &out_wr, &sa, 0)) {
+        if (in_rd) { CloseHandle(in_rd); CloseHandle(in_wr); in_rd = in_wr = nullptr; }
+        if (out_rd) { CloseHandle(out_rd); CloseHandle(out_wr); out_rd = out_wr = nullptr; }
+    }
+    HRESULT hr = CreatePseudoConsole(sz, in_rd, out_wr, 0, &con);
+    if (FAILED(hr) || !con) return -1;
+    CloseHandle(in_rd); CloseHandle(out_wr);   // o ConPTY é o dono agora
+
+    // STARTUPINFOEX com a lista de atributos do pseudoconsole
+    STARTUPINFOEXW si{}; si.StartupInfo.cb = sizeof si;
+    SIZE_T attr_sz = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &attr_sz);
+    std::vector<char> attr_buf(attr_sz);
+    si.lpAttributeList = (LPPROC_THREAD_ATTRIBUTE_LIST)attr_buf.data();
+    if (!InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &attr_sz) ||
+        !UpdateProcThreadAttribute(si.lpAttributeList, 0,
+                                   PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, con,
+                                   sizeof con, nullptr, nullptr)) {
+        ClosePseudoConsole(con);
+        return -1;
+    }
+    PROCESS_INFORMATION pi{};
+    std::wstring cmd = to_wide(cmdline);
+    std::wstring wdir = to_wide(cwd);
+    std::wstring full = wdir.empty() ? cmd : wdir + L"; " + cmd;  // (cwd via lpCurrentDirectory abaixo)
+    BOOL ok = CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, FALSE,
+                             EXTENDED_STARTUPINFO_PRESENT, nullptr,
+                             wdir.empty() ? nullptr : wdir.c_str(),
+                             (STARTUPINFOW*)&si, &pi);
+    DeleteProcThreadAttributeList(si.lpAttributeList);
+    if (!ok) { ClosePseudoConsole(con); return -1; }
+    CloseHandle(pi.hThread);
+    WinFd f{WinFd::K_PTY, 0, out_rd, in_wr, pi.hProcess, con};
+    return fd_reg(std::move(f));
+}
+
+static bool ax_pty_resize(int fd, int cols, int rows) {
+    WinFd f;
+    if (!fd_lookup(fd, f) || !f.con) return false;
+    COORD sz{(short)std::max(10, std::min(cols, 500)), (short)std::max(4, std::min(rows, 200))};
+    return ResizePseudoConsole(f.con, sz) == S_OK;
+}
 #endif
 
 // ------------------------------------------------------------------ util
@@ -1008,7 +1496,11 @@ static std::string rand_hex(int nbytes) {
 static std::string iso_now() {
     std::time_t t = std::time(nullptr);
     std::tm tm{};
+#ifdef _WIN32
+    localtime_s(&tm, &t);          // MSVC/MinGW: args invertidos do localtime_r
+#else
     ::localtime_r(&t, &tm);
+#endif
     char buf[32];
     std::strftime(buf, sizeof buf, "%Y-%m-%d %H:%M", &tm);
     return buf;
@@ -1072,7 +1564,7 @@ public:
             j["users"].push_back(json{{"name",e.name},{"salt",e.salt},{"hash",e.hash},
                                       {"created",e.created},{"admin",e.admin},{"limit_s",e.limit_s}});
         file_spit(path_, j.dump(1));
-        ::chmod(path_.c_str(), 0600);
+        ax_chmod(path_.c_str(), 0600);
     }
     size_t count() { ensure_fresh(); std::lock_guard<std::mutex> lk(m_); return entries_.size(); }
     bool has(const std::string& name) {
@@ -1224,7 +1716,7 @@ private:
         for (auto& kv : toks_)
             j.push_back(json{{"token", kv.first}, {"user", kv.second.user}, {"exp", kv.second.exp}});
         file_spit(path_, j.dump(1));
-        ::chmod(path_.c_str(), 0600);
+        ax_chmod(path_.c_str(), 0600);
     }
     void load() {
         std::string raw = file_slurp(path_);
@@ -1301,7 +1793,7 @@ static std::string sanitize_assistant(std::string s) {
 class Sessions {
 public:
     explicit Sessions(std::string dir) : dir_(std::move(dir)) {
-        ::mkdir(dir_.c_str(), 0755);
+        ax_mkdir(dir_.c_str(), 0755);
         for (const auto& fn : list_dir(dir_, ".json")) {
             std::string raw = file_slurp(dir_ + "/" + fn);
             try {
@@ -1361,11 +1853,8 @@ public:
 private:
     static std::vector<std::string> list_dir(const std::string& d, const std::string& ext) {
         std::vector<std::string> out;
-        DIR* dp = ::opendir(d.c_str());
-        if (!dp) return out;
-        while (auto* ent = ::readdir(dp))
-            if (ends_with(ent->d_name, ext)) out.push_back(ent->d_name);
-        ::closedir(dp);
+        for (auto& n : ax_listdir(d))
+            if (ends_with(n, ext)) out.push_back(n);
         return out;
     }
     void save_locked(Session& s) {
@@ -1522,10 +2011,17 @@ struct WebClient {
     static std::string get(const std::string& host, const std::string& path,
                            int timeout_s = 12, bool use_tls = true, int* code = nullptr) {
         std::string service = use_tls ? "https" : "http";
+#ifdef _WIN32
+        // _popen passa por cmd.exe: aspas duplas (a aspa simples é bash-ismo)
+        std::string cmd = "curl -s -m " + std::to_string(timeout_s) +
+                          " -A \"Mozilla/5.0 (X11; Linux x86_64) Axion/0.11\"" +
+                          " -w \"\\n%{http_code}\" \"" + service + "://" + host + path + "\"";
+#else
         std::string cmd = "curl -s -m " + std::to_string(timeout_s) +
                           " -A 'Mozilla/5.0 (X11; Linux x86_64) Axion/0.11'" +
                           " -w '\\n%{http_code}' '" + service + "://" + host + path + "'";
-        // curl é a rede do axiond (presente em Termux/Linux; COLD.sh checa)
+#endif
+        // curl é a rede do axiond (presente em Termux/Linux/Win10+)
         std::string out = popen_read(cmd);
         size_t nl = out.rfind('\n');
         if (nl == std::string::npos) return "";
@@ -1537,6 +2033,16 @@ struct WebClient {
 
     static std::string popen_read(const std::string& cmd) {
         std::string out;
+#ifdef _WIN32
+        // _popen do CRT (cmd.exe roda a linha — curl/where funcionam igual)
+        FILE* p = ::_popen(cmd.c_str(), "r");
+        if (!p) return "";
+        char buf[8192];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof buf, p)) > 0) out.append(buf, n);
+        ::_pclose(p);
+        return out;
+#else
         FILE* p = ::popen(cmd.c_str(), "r");
         if (!p) return "";
         char buf[8192];
@@ -1545,6 +2051,7 @@ struct WebClient {
         int rc = ::pclose(p);
         (void)rc;
         return out;
+#endif
     }
 
     // base64url decode (p/ desmontar o redirect do Bing: u=a1<b64>)
@@ -1633,8 +2140,8 @@ struct WebClient {
 
 // ------------------------------------------------------------------ PTY (aba /term — bash de verdade)
 struct Pty {
-    int fd = -1;
-    pid_t pid = -1;
+    int fd = -1;            // POSIX: master do forkpty · Windows: registro do ConPTY
+    int pid = -1;           // POSIX: pid · Windows: fd dono do HANDLE (ax_proc_alive)
     std::string id;
 };
 
@@ -1649,6 +2156,17 @@ public:
     Pty spawn(const std::string& cwd) {
         Pty p;
         p.id = gen_id(10);
+#ifdef _WIN32
+        // ConPTY + powershell: o "forkpty+bash" do Windows. Sem ConPTY (Win10
+        // 1809-) o /term devolve erro amigável — tudo o resto do Axion segue.
+        std::string sh = CFG.shell;
+        std::string cmdline = "\"" + sh + "\" -NoLogo -NoExit -Command "
+            "\"prompt 'axion:$PWD$ '; [Console]::OutputEncoding=[Text.Encoding]::UTF8\"";
+        int fd = ax_conpty_spawn(cmdline, cwd, 110, 32);
+        if (fd < 0) return p;
+        p.fd = fd;
+        p.pid = fd;      // o "pid" do Windows é o fd dono do HANDLE do processo
+#else
         int master = -1;
         struct winsize ws{}; ws.ws_col = 110; ws.ws_row = 32;
         pid_t pid = ::forkpty(&master, nullptr, nullptr, &ws);
@@ -1665,6 +2183,7 @@ public:
         ::fcntl(master, F_SETFL, O_NONBLOCK);
         p.fd = master;
         p.pid = pid;
+#endif
         ptys_[p.id] = p;
         return p;
     }
@@ -1676,17 +2195,14 @@ public:
         int fd = it->second.fd;
         char buf[4096];
         while (!g_stop.load()) {
-            ssize_t n = ::read(fd, buf, sizeof buf);
+            int n = ax_read(fd, buf, sizeof buf);
             if (n > 0) {
-                broadcast(pty_id, std::string(buf, n));
+                broadcast(pty_id, std::string(buf, (size_t)n));
                 continue;
             }
             if (n == 0) break;                       // bash morreu
-            if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                // checa se o processo ainda vive
-                if (it->second.pid > 0 && ::kill(it->second.pid, 0) != 0) break;
-                std::this_thread::sleep_for(std::chrono::milliseconds(25));
-            } else break;
+            if (ax_alive(fd, it->second.pid)) { ax_sleep_ms(25); continue; }
+            break;
         }
         broadcast(pty_id, "\r\n\x1b[38;5;244m[conexão do terminal encerrada — Ctrl+Enter recomeça]\x1b[0m\r\n");
         close_fd(pty_id);
@@ -1696,17 +2212,21 @@ public:
         std::lock_guard<std::mutex> lk(clients_m_);
         auto it = ptys_.find(pty_id);
         if (it == ptys_.end() || it->second.fd < 0) return;
-        ssize_t rc = ::write(it->second.fd, data.data(), data.size());
+        int rc = ax_write(it->second.fd, data.data(), data.size());
         (void)rc;
     }
 
     void resize(const std::string& pty_id, int cols, int rows) {
         auto it = ptys_.find(pty_id);
         if (it == ptys_.end() || it->second.fd < 0) return;
+#ifdef _WIN32
+        ax_pty_resize(it->second.fd, cols, rows);
+#else
         struct winsize ws{};
         ws.ws_col = (unsigned short)std::max(10, std::min(cols, 500));
         ws.ws_row = (unsigned short)std::max(4, std::min(rows, 200));
         ::ioctl(it->second.fd, TIOCSWINSZ, &ws);
+#endif
     }
 
     void attach(const std::string& pty_id, int sock) {
@@ -1725,8 +2245,7 @@ public:
     void close_fd(const std::string& pty_id) {
         auto it = ptys_.find(pty_id);
         if (it != ptys_.end()) {
-            if (it->second.fd >= 0) ::close(it->second.fd);
-            if (it->second.pid > 0) ::kill(it->second.pid, SIGKILL);
+            if (it->second.fd >= 0) ax_proc_kill(it->second.pid), ax_close(it->second.fd);
             ptys_.erase(it);
         }
         std::lock_guard<std::mutex> lk(clients_m_);
@@ -1735,18 +2254,26 @@ public:
 
     bool alive(const std::string& pty_id) {
         auto it = ptys_.find(pty_id);
-        return it != ptys_.end() && it->second.fd >= 0 &&
-               (it->second.pid <= 0 || ::kill(it->second.pid, 0) == 0);
+        return it != ptys_.end() && it->second.fd >= 0 && ax_alive(it->second.fd, it->second.pid);
     }
 
 private:
+    // "processo ainda vive?" — POSIX: kill(pid,0) · Windows: HANDLE do registro
+    static bool ax_alive(int fd, int pid) {
+#ifdef _WIN32
+        (void)fd;
+        return ax_proc_alive(pid);
+#else
+        return pid <= 0 || ::kill(pid, 0) == 0;
+#endif
+    }
     void broadcast(const std::string& pty_id, const std::string& data) {
         std::lock_guard<std::mutex> lk(clients_m_);
         auto cit = clients_.find(pty_id);
         if (cit == clients_.end()) return;
         std::string ev = "data: " + json{{"type","out"},{"text", data}}.dump() + "\n\n";
         for (int sock : cit->second) {
-            ssize_t rc = ::send(sock, ev.data(), ev.size(), MSG_NOSIGNAL);
+            int rc = ax_send(sock, ev.data(), (int)ev.size(), 0);
             (void)rc;
         }
     }
@@ -1837,16 +2364,11 @@ static std::mutex SKILLS_M;
 
 static std::vector<std::string> list_subdirs(const std::string& d) {
     std::vector<std::string> out;
-    DIR* dp = ::opendir(d.c_str());
-    if (!dp) return out;
-    while (auto* ent = ::readdir(dp)) {
-        std::string n = ent->d_name;
-        if (n == "." || n == "..") continue;
+    for (auto& n : ax_listdir(d)) {
         std::string full = d + "/" + n;
         struct stat st{};
         if (::stat(full.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) out.push_back(n);
     }
-    ::closedir(dp);
     std::sort(out.begin(), out.end());
     return out;
 }
@@ -1930,7 +2452,7 @@ struct McpTool { std::string name, desc; json schema; };
 struct McpServer {
     std::string name, command, err;
     std::vector<std::string> args;
-    pid_t pid = -1;
+    int pid = -1;             // POSIX: pid · Windows: fd dono do HANDLE
     int in_fd = -1, out_fd = -1;
     bool started = false, failed = false;
     std::vector<McpTool> tools;
@@ -1969,10 +2491,10 @@ static void mcp_load_config() {
 }
 
 static void mcp_stop(McpServer& srv) {
-    if (srv.in_fd >= 0) ::close(srv.in_fd);
-    if (srv.out_fd >= 0) ::close(srv.out_fd);
+    if (srv.in_fd >= 0) ax_close(srv.in_fd);
+    if (srv.out_fd >= 0) ax_close(srv.out_fd);
     srv.in_fd = srv.out_fd = -1;
-    if (srv.pid > 0) { ::kill(srv.pid, SIGKILL); int st; ::waitpid(srv.pid, &st, 0); }
+    if (srv.pid > 0) ax_proc_kill(srv.pid);
     srv.pid = -1;
 }
 
@@ -1981,7 +2503,7 @@ static bool mcp_write_line(McpServer& srv, const std::string& line) {
     const char* p = data.data();
     size_t left = data.size();
     while (left > 0) {
-        ssize_t n = ::write(srv.in_fd, p, left);
+        int n = ax_write(srv.in_fd, p, left);
         if (n <= 0) return false;
         p += n; left -= (size_t)n;
     }
@@ -1994,14 +2516,14 @@ static std::string mcp_read_line(McpServer& srv, int timeout_s) {
     auto deadline = Clock::now() + std::chrono::seconds(timeout_s);
     char buf[16384];
     while (Clock::now() < deadline) {
-        struct pollfd pfd{srv.out_fd, POLLIN, 0};
-        int pr = ::poll(&pfd, 1, 250);
+        ax_pollfd pfd{srv.out_fd, AX_POLLIN, 0};
+        int pr = ax_poll(&pfd, 1, 250);
         if (pr < 0) return "";
         if (pr == 0) {
-            if (srv.pid > 0 && ::kill(srv.pid, 0) != 0) return "";
+            if (srv.pid > 0 && !ax_proc_alive(srv.pid)) return "";
             continue;
         }
-        ssize_t n = ::read(srv.out_fd, buf, sizeof buf);
+        int n = ax_read(srv.out_fd, buf, sizeof buf);
         if (n <= 0) return "";
         acc.append(buf, (size_t)n);
         size_t pos = acc.find('\n');
@@ -2038,18 +2560,35 @@ static bool mcp_start(McpServer& srv) {
         if (srv.started) return !srv.failed;
         srv.started = true;
     }
-    int in_p[2], out_p[2];
-    if (::pipe(in_p) != 0 || ::pipe(out_p) != 0) {
+    AxPipe in_p, out_p;
+    if (!ax_pipe(&in_p) || !ax_pipe(&out_p)) {
         std::lock_guard<std::mutex> lk(srv.m);
         srv.failed = true; srv.err = "pipe falhou";
         return false;
     }
+#ifdef _WIN32
+    // Windows: CreateProcess com stdin/stdout nos pipes (cmdline única).
+    // npx precisa de "cmd /c" (é .cmd, não .exe); exe direto dispensa.
+    std::string base = srv.command;
+    std::string ext = base.size() > 4 ? to_lower(base.substr(base.size() - 4)) : "";
+    std::string cmdline = (ext == ".cmd" || ext == ".bat" || base == "npx" || base == "node")
+        ? "cmd /c " + win_q(base) : win_q(base);
+    for (auto& a : srv.args) cmdline += " " + win_q(a);
+    if (!ax_spawn_pipes(cmdline, &in_p, &out_p, "")) {
+        std::lock_guard<std::mutex> lk(srv.m);
+        srv.failed = true; srv.err = "CreateProcess falhou (" + srv.command + ")";
+        return false;
+    }
+    srv.in_fd = in_p.wr;      // escreve no stdin do processo
+    srv.out_fd = out_p.rd;    // lê o stdout
+    srv.pid = in_p.wr;        // fd dono do HANDLE: ax_proc_alive/ax_proc_kill
+#else
     pid_t pid = ::fork();
     if (pid == 0) {
-        ::close(in_p[1]); ::close(out_p[0]);
-        ::dup2(in_p[0], STDIN_FILENO);
-        ::dup2(out_p[1], STDOUT_FILENO);
-        ::close(in_p[0]); ::close(out_p[1]);
+        ::close(in_p.wr); ::close(out_p.rd);
+        ::dup2(in_p.rd, STDIN_FILENO);
+        ::dup2(out_p.wr, STDOUT_FILENO);
+        ::close(in_p.rd); ::close(out_p.wr);
         ::setenv("TERM", "dumb", 1);
         std::vector<char*> argv;
         argv.push_back((char*)srv.command.c_str());
@@ -2058,10 +2597,11 @@ static bool mcp_start(McpServer& srv) {
         ::execvp(srv.command.c_str(), argv.data());
         ::_exit(127);
     }
-    ::close(in_p[0]); ::close(out_p[1]);
+    ::close(in_p.rd); ::close(out_p.wr);
     srv.pid = pid;
-    srv.in_fd = in_p[1];
-    srv.out_fd = out_p[0];
+    srv.in_fd = in_p.wr;
+    srv.out_fd = out_p.rd;
+#endif
     json init = mcp_rpc(srv, "initialize",
         {{"protocolVersion", "2025-06-18"},
          {"capabilities", json::object()},
@@ -2212,6 +2752,12 @@ static std::vector<std::string> parse_run_cmds(const std::string& text) {
 static const char* shell_path() {
     static const char* s = nullptr;
     if (s) return s;
+#ifdef _WIN32
+    // powershell do sistema (pwsh se instalado) — o "bash" do Windows
+    if (const char* pw = ::getenv("AXION_SHELL"); pw && *pw) { s = pw; return s; }
+    s = "powershell";
+    return s;
+#else
     if (const char* sh = ::getenv("SHELL"); sh && *sh && file_exists(sh)) s = sh;
     else if (file_exists("/bin/bash")) s = "/bin/bash";
     else if (const char* pfx = ::getenv("PREFIX"); pfx && *pfx) {
@@ -2220,6 +2766,7 @@ static const char* shell_path() {
         s = file_exists(p) ? p.c_str() : "/bin/sh";
     } else s = "/bin/sh";
     return s;
+#endif
 }
 
 static json run_command(const std::string& cmd, const std::string& cwd, std::string* new_cwd) {
@@ -2253,58 +2800,96 @@ static json run_command(const std::string& cmd, const std::string& cwd, std::str
         return json{{"cmd", cmd}, {"blocked", true}, {"why", "diretório não existe"},
                     {"code", 1}, {"out", ""}, {"err", ""}};
     }
-    // executa: bash -c com timeout (thread mata depois de CMD_TIMEOUT)
+    // executa: shell -c com timeout (thread mata depois de CMD_TIMEOUT)
     std::string out, err;
     int code = 0;
-    int pipe_out[2], pipe_err[2];
-    ::pipe(pipe_out); ::pipe(pipe_err);
+    AxPipe pipe_out, pipe_err;
+#ifdef _WIN32
+    // powershell -Command "<cmd>" com stdout/stderr capturados. $LASTEXITCODE
+    // devolve o código de saída real do comando (ou 0 se foi cmdlet puro).
+    std::string cmdline = std::string("powershell -NoProfile -NonInteractive -Command \"")
+                        + replace_all(cmd, "\"", "'")
+                        + "; exit $LASTEXITCODE\"";
+    if (!ax_spawn_capture(cmdline, &pipe_out, &pipe_err, cwd)) {
+        return json{{"cmd", cmd}, {"blocked", false}, {"code", 127},
+                    {"out", ""}, {"err", "não conseguiu subir o shell"}};
+    }
+    int pfd_out = pipe_out.rd, pfd_err = pipe_err.rd;
+    int pid_fd = pfd_out;   // ax_spawn_capture: proc é dono dos dois fds
+#else
+    if (!ax_pipe(&pipe_out) || !ax_pipe(&pipe_err)) {
+        return json{{"cmd", cmd}, {"blocked", false}, {"code", 127},
+                    {"out", ""}, {"err", "pipe falhou"}};
+    }
     pid_t pid = ::fork();
     if (pid == 0) {
-        ::close(pipe_out[0]); ::close(pipe_err[0]);
-        ::dup2(pipe_out[1], STDOUT_FILENO); ::dup2(pipe_err[1], STDERR_FILENO);
-        ::close(pipe_out[1]); ::close(pipe_err[1]);
+        ::close(pipe_out.rd); ::close(pipe_err.rd);
+        ::dup2(pipe_out.wr, STDOUT_FILENO); ::dup2(pipe_err.wr, STDERR_FILENO);
+        ::close(pipe_out.wr); ::close(pipe_err.wr);
         if (!cwd.empty()) ::chdir(cwd.c_str());
         ::setenv("TERM", "dumb", 1);
         ::execl(shell_path(), "bash", "-c", cmd.c_str(), (char*)nullptr);
         ::_exit(127);
     }
-    ::close(pipe_out[1]); ::close(pipe_err[1]);
+    ::close(pipe_out.wr); ::close(pipe_err.wr);
+    int pfd_out = pipe_out.rd, pfd_err = pipe_err.rd;
+    int pid_fd = -1; (void)pid_fd;
+    int pid_ = pid;
+#endif
     auto deadline = Clock::now() + std::chrono::seconds(CFG.cmd_timeout_s);
     auto read_all = [&](int fd, std::string& into) {
         char buf[8192];
         for (;;) {
-            struct pollfd pfd{fd, POLLIN, 0};
-            int pr = ::poll(&pfd, 1, 200);
+            ax_pollfd pfd{fd, AX_POLLIN, 0};
+            int pr = ax_poll(&pfd, 1, 200);
             if (pr <= 0) {
                 if (Clock::now() >= deadline) return;
-                int st; if (::waitpid(pid, &st, WNOHANG) != 0) { /* drena */ }
+#ifdef _WIN32
+                if (!ax_proc_alive(pid_fd)) { /* drena */ }
+#else
+                int st; if (::waitpid(pid_, &st, WNOHANG) != 0) { /* drena */ }
+#endif
                 continue;
             }
-            ssize_t n = ::read(fd, buf, sizeof buf);
+            int n = ax_read(fd, buf, sizeof buf);
             if (n <= 0) return;
-            into.append(buf, n);
+            into.append(buf, (size_t)n);
             if (into.size() > 200000) return;   // teto
         }
     };
-    std::thread t_out([&]{ read_all(pipe_out[0], out); });
-    std::thread t_err([&]{ read_all(pipe_err[0], err); });
+    std::thread t_out([&]{ read_all(pfd_out, out); });
+    std::thread t_err([&]{ read_all(pfd_err, err); });
     // espera com timeout
     int status = 0;
+    bool timed_out = false;
     for (;;) {
-        pid_t w = ::waitpid(pid, &status, WNOHANG);
-        if (w == pid) break;
+#ifdef _WIN32
+        if (!ax_proc_alive(pid_fd)) { status = 0; break; }
+#else
+        pid_t w = ::waitpid(pid_, &status, WNOHANG);
+        if (w == pid_) break;
+#endif
         if (Clock::now() >= deadline) {
-            ::kill(pid, SIGKILL);
-            ::waitpid(pid, &status, 0);
+#ifdef _WIN32
+            ax_proc_kill(pid_fd);
+#else
+            ::kill(pid_, SIGKILL);
+            ::waitpid(pid_, &status, 0);
+#endif
             err += "\n[timeout " + std::to_string(CFG.cmd_timeout_s) + "s — comando morto]";
             code = 124;
+            timed_out = true;
             break;
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(60));
+        ax_sleep_ms(60);
     }
     t_out.join(); t_err.join();
-    ::close(pipe_out[0]); ::close(pipe_err[0]);
-    if (code != 124) code = WIFEXITED(status) ? WEXITSTATUS(status) : 130;
+    ax_close(pfd_out); ax_close(pfd_err);
+#ifndef _WIN32
+    if (code != 124 && !timed_out) code = WIFEXITED(status) ? WEXITSTATUS(status) : 130;
+#else
+    (void)timed_out;   // código de saída do powershell não vêm pelo pipe (0/124 bastam)
+#endif
     // normaliza cwd (comandos podem ter usado cd)
     if (new_cwd && starts_with(trim(cmd), "cd")) *new_cwd = *new_cwd;   // tratado acima
     auto cut = [](std::string s) { return s.size() > 4000 ? s.substr(s.size() - 4000) : s; };
@@ -2696,7 +3281,7 @@ public:
             }
         }
         if (!file_exists(path_)) save_locked();
-        ::chmod(path_.c_str(), 0600);
+        ax_chmod(path_.c_str(), 0600);
     }
 
     json masked() {
@@ -2898,7 +3483,7 @@ private:
         }
         json j{{"version", 1}, {"providers", ps}, {"routing", routing_json()}};
         file_spit(path_, j.dump());
-        ::chmod(path_.c_str(), 0600);
+        ax_chmod(path_.c_str(), 0600);
     }
 public:
     static ModelCaps guess_caps(const std::string& id, const std::string& preset) {
@@ -2953,7 +3538,7 @@ static bool curl_req(const std::string& url, const std::vector<std::string>& hea
     if (err_out) err_out->clear();
     if (full_out) full_out->clear();
     std::string tmpd = CFG.axion_dir + "/tmp";
-    ::mkdir(tmpd.c_str(), 0700);
+    ax_mkdir(tmpd.c_str(), 0700);
     std::string tag = gen_id(8);
     std::string cfgp = tmpd + "/" + tag + ".cfg";
     std::string bodyp = tmpd + "/" + tag + ".body";
@@ -2964,15 +3549,35 @@ static bool curl_req(const std::string& url, const std::vector<std::string>& hea
         cf << "url = \"" << curl_cfg_quote(url) << "\"\n";
         for (auto& h : headers) cf << "header = \"" << curl_cfg_quote(h) << "\"\n";
     }
-    ::chmod(cfgp.c_str(), 0600);
+    ax_chmod(cfgp.c_str(), 0600);
     if (!body.empty()) {
         std::ofstream bf(bodyp, std::ios::binary | std::ios::trunc);
         bf << body;
-        ::chmod(bodyp.c_str(), 0600);
+        ax_chmod(bodyp.c_str(), 0600);
     }
+    std::string m = std::to_string(timeout_s);
+#ifdef _WIN32
+    // curl.exe NATIVO do Windows (vem no Win10+). A chave segue no -K (nunca no
+    // argv — no Windows o argv aparece no Process Explorer, mesma razão).
+    std::string cmdline = "curl -sS"
+        + std::string(body.empty() ? "" : " -N")
+        + " -m " + m + " --connect-timeout 20"
+        + " -K " + win_q(cfgp)
+        + (body.empty() ? "" : " --data-binary @" + win_q(bodyp))
+        + " -w \"\\n__AXION_HTTP__%{http_code}\""
+        + " 2> " + win_q(errp);
+    AxPipe out_p, err_p;
+    if (!ax_spawn_capture(cmdline, &out_p, &out_p, "")) {   // stderr vai pro arquivo
+        ax_unlink(cfgp.c_str()); ax_unlink(bodyp.c_str());
+        if (err_out) *err_out = "curl.exe não subiu (vem no Windows 10+)";
+        return false;
+    }
+    int pfd0 = out_p.rd;
+    int pid_fd = pfd0;
+#else
     int pfd[2];
     if (::pipe(pfd) != 0) {
-        ::unlink(cfgp.c_str()); ::unlink(bodyp.c_str());
+        ax_unlink(cfgp.c_str()); ax_unlink(bodyp.c_str());
         if (err_out) *err_out = "pipe falhou";
         return false;
     }
@@ -2986,7 +3591,6 @@ static bool curl_req(const std::string& url, const std::vector<std::string>& hea
             ::dup2(efd, STDERR_FILENO);
             if (efd != STDERR_FILENO) ::close(efd);
         }
-        std::string m = std::to_string(timeout_s);
         if (body.empty()) {
             ::execlp("curl", "curl", "-sS", "-m", m.c_str(), "--connect-timeout", "20",
                      "-K", cfgp.c_str(), "-w", "\n__AXION_HTTP__%{http_code}", (char*)nullptr);
@@ -2999,6 +3603,10 @@ static bool curl_req(const std::string& url, const std::vector<std::string>& hea
         ::_exit(127);
     }
     ::close(pfd[1]);
+    int pfd0 = pfd[0];
+    int pid_ = pid;
+    int pid_fd = -1; (void)pid_fd;
+#endif
     bool cancelled = false;
     std::string acc;
     char buf[16384];
@@ -3014,10 +3622,10 @@ static bool curl_req(const std::string& url, const std::vector<std::string>& hea
         return true;
     };
     for (;;) {
-        struct pollfd pf{pfd[0], POLLIN, 0};
-        int pr = ::poll(&pf, 1, 300);
+        ax_pollfd pf{pfd0, AX_POLLIN, 0};
+        int pr = ax_poll(&pf, 1, 300);
         if (pr > 0) {
-            ssize_t n = ::read(pfd[0], buf, sizeof buf);
+            int n = ax_read(pfd0, buf, sizeof buf);
             if (n <= 0) break;
             acc.append(buf, (size_t)n);
             size_t pos;
@@ -3028,18 +3636,22 @@ static bool curl_req(const std::string& url, const std::vector<std::string>& hea
                 if (!finish_line(line)) { cancelled = true; break; }
             }
             if (cancelled) break;
-        } else if (pr < 0 && errno != EINTR) {
+        } else if (pr < 0) {
             break;
         }
         if (alive && !alive()) { cancelled = true; break; }
     }
     if (!cancelled && !acc.empty()) finish_line(acc);  // última linha sem \n
-    ::close(pfd[0]);
-    if (cancelled) ::kill(pid, SIGTERM);
+    ax_close(pfd0);
+#ifdef _WIN32
+    if (cancelled) ax_proc_kill(pid_fd);
+#else
+    if (cancelled) ::kill(pid_, SIGTERM);
     int st = 0;
-    ::waitpid(pid, &st, 0);
+    ::waitpid(pid_, &st, 0);
+#endif
     std::string emsg = trim(file_slurp(errp));
-    ::unlink(cfgp.c_str()); ::unlink(bodyp.c_str()); ::unlink(errp.c_str());
+    ax_unlink(cfgp.c_str()); ax_unlink(bodyp.c_str()); ax_unlink(errp.c_str());
     if (code_out && *code_out == 0 && !cancelled && err_out && err_out->empty())
         *err_out = emsg.empty() ? "curl sem resposta" : emsg.substr(0, 300);
     return !cancelled;
@@ -4150,10 +4762,10 @@ static bool recv_http(int sock, HttpReq& req, int timeout_s = 30) {
     auto deadline = Clock::now() + std::chrono::seconds(timeout_s);
     size_t hdr_end = std::string::npos;
     while (Clock::now() < deadline) {
-        struct pollfd pfd{sock, POLLIN, 0};
-        int pr = ::poll(&pfd, 1, 500);
+        ax_pollfd pfd{sock, AX_POLLIN, 0};
+        int pr = ax_poll(&pfd, 1, 500);
         if (pr <= 0) continue;
-        ssize_t n = ::recv(sock, tmp, sizeof tmp, 0);
+        int n = ax_recv(sock, tmp, (int)sizeof tmp, 0);
         if (n <= 0) return false;
         buf.append(tmp, n);
         hdr_end = buf.find("\r\n\r\n");
@@ -4187,7 +4799,7 @@ static bool recv_http(int sock, HttpReq& req, int timeout_s = 30) {
             struct pollfd pfd{sock, POLLIN, 0};
             int pr = ::poll(&pfd, 1, 500);
             if (pr <= 0) continue;
-            ssize_t n = ::recv(sock, tmp, sizeof tmp, 0);
+            int n = ax_recv(sock, tmp, (int)sizeof tmp, 0);
             if (n <= 0) break;
             req.body.append(tmp, n);
         }
@@ -4204,7 +4816,7 @@ struct HttpHelper {
         std::lock_guard<std::mutex> lk(write_mu);
         size_t off = 0;
         while (off < data.size()) {
-            ssize_t n = ::send(sock, data.data() + off, data.size() - off, MSG_NOSIGNAL);
+            int n = ax_send(sock, data.data() + off, (int)(data.size() - off), 0);
             if (n <= 0) return false;
             off += (size_t)n;
         }
@@ -4355,7 +4967,7 @@ class WallpaperStore {
 public:
     void init(const std::string& dir) {
         dir_ = dir;
-        ::mkdir(dir.c_str(), 0770);
+        ax_mkdir(dir.c_str(), 0770);
         json j = json::parse(file_slurp(dir + "/index.json"), nullptr, false);
         if (!j.is_discarded() && j.is_object())
             for (auto& w : j.value("items", json::array())) {
@@ -4403,7 +5015,7 @@ public:
                                            [](const WallItem& a, const WallItem& b) { return a.ts < b.ts; });
             std::string of = oldest->file;
             items_.erase(oldest);
-            ::unlink((dir_ + "/" + of).c_str());
+            ax_unlink((dir_ + "/" + of).c_str());
         }
         std::ofstream f(dir_ + "/" + it.file, std::ios::binary | std::ios::trunc);
         if (!f) { if (err) *err = "não consegui gravar em " + dir_; return false; }
@@ -4421,7 +5033,7 @@ public:
                 std::string f = it2->file;
                 items_.erase(it2);
                 save_locked();
-                ::unlink((dir_ + "/" + f).c_str());
+                ax_unlink((dir_ + "/" + f).c_str());
                 return true;
             }
         return false;
@@ -4495,7 +5107,7 @@ class CursorStore {
 public:
     void init(const std::string& dir) {
         dir_ = dir;
-        ::mkdir(dir.c_str(), 0770);
+        ax_mkdir(dir.c_str(), 0770);
         json j = json::parse(file_slurp(dir + "/index.json"), nullptr, false);
         if (!j.is_discarded() && j.is_object())
             for (auto& w : j.value("items", json::array())) {
@@ -4551,7 +5163,7 @@ public:
                                            [](const CursorItem& a, const CursorItem& b) { return a.ts < b.ts; });
             std::string of = oldest->file;
             items_.erase(oldest);
-            ::unlink((dir_ + "/" + of).c_str());
+            ax_unlink((dir_ + "/" + of).c_str());
         }
         std::ofstream f(dir_ + "/" + it.file, std::ios::binary | std::ios::trunc);
         if (!f) { if (err) *err = "não consegui gravar em " + dir_; return false; }
@@ -4569,7 +5181,7 @@ public:
                 std::string f = it2->file;
                 items_.erase(it2);
                 save_locked();
-                ::unlink((dir_ + "/" + f).c_str());
+                ax_unlink((dir_ + "/" + f).c_str());
                 return true;
             }
         return false;
@@ -4881,6 +5493,12 @@ static void handle_providers(HttpHelper& hp, HttpReq& req) {
 // Rodada no modelo local. Devolve false se o cliente caiu (ou /api/stop).
 static bool local_turn(const HttpHelper& hp, const std::string& sys, const json& msgs,
                        const GenParams& p, std::string& text, std::string& reason) {
+    if (CFG.model_path.empty()) {   // modo gateway: não há motor local
+        hp.sse({{"type", "error"},
+                {"message", "sem modelo local nesta instalação (modo gateway) — escolha um provedor em Provedores, ou instale um modelo em Modelos"}});
+        hp.sse({{"type", "done"}});
+        return true;
+    }
     std::string prompt = AX_ENGINE.apply_chat_template(msgs, true);
     ThinkTag ts;
     AxDelFilter axdel;          // AxionAI v1.0: <axdel:N> apaga na bolha (o motor local também)
@@ -5222,8 +5840,8 @@ static void sse_turn(HttpHelper& hp, HttpReq& req, const json& b, bool is_step) 
     if (!who.empty())
         sys_prompt += "\n\n[QUEM ESTÁ FALANDO COM VOCÊ: " + who + " — chame o usuário pelo nome dele (" +
                       who + "), de forma natural, como um amigo. Não repita o nome toda hora: só quando der.]";
-    sys_prompt += "\n\n[ONDE VOCÊ ESTÁ RODANDO: um celular " + CFG.device +
-                  ", com Android + Termux. Converse sobre isso naturalmente quando o assunto aparecer. "
+    sys_prompt += "\n\n[ONDE VOCÊ ESTÁ RODANDO: " + CFG.device +
+                  ". Converse sobre isso naturalmente quando o assunto aparecer. "
                   "Se perguntarem o que você é: você é o Axion, assistente IA local que roda no aparelho dele.]";
     // AxionAI v1.0 — identidade pelo usuário (nome do assistente, como te chamam e
     // instruções personalizadas do Ajustes → Geral; mandadas por request no body.persona)
@@ -5438,18 +6056,18 @@ static void log_crash(const char* onde, const char* oque) {
 // até 240ms e fechamos limpo.
 static void close_grace(int sock) {
     if (sock < 0) return;
-    ::shutdown(sock, SHUT_WR);
-    struct pollfd pfd{sock, POLLIN, 0};
+    ax_shutdown_wr(sock);
+    ax_pollfd pfd{sock, AX_POLLIN, 0};
     char sink[2048];
     int waited = 0;
     while (waited < 240) {
-        int pr = ::poll(&pfd, 1, 60);
+        int pr = ax_poll(&pfd, 1, 60);
         if (pr < 0) break;
         if (pr == 0) { waited += 60; continue; }
-        ssize_t n = ::recv(sock, sink, sizeof sink, 0);
+        int n = ax_recv(sock, sink, (int)sizeof sink, 0);
         if (n <= 0) break;
     }
-    ::close(sock);
+    ax_close(sock);
 }
 
 // ------------------------------------------------------------------ roteador
@@ -5499,7 +6117,8 @@ static void handle_conn(int sock) {
         hp.json_out({{"ok", true},
                      {"version", VERSION},
                      {"model", file_exists(CFG.model_path) ? CFG.model_path.substr(CFG.model_path.rfind('/')+1) : "?"},
-                     {"engine", "llama.cpp (C++)"},
+                     {"engine", CFG.model_path.empty() ? "gateway (sem modelo local)"
+                                                       : "llama.cpp (C++)"},
                      {"threads", CFG.threads},
                      {"ctx", CFG.ctx},
                      {"busy", false},
@@ -5508,11 +6127,7 @@ static void handle_conn(int sock) {
                      {"auth", AUTH->active()},
                      {"providers", PROVS ? (long)PROVS->count() : 0L},
                      {"ports", CFG.ports},
-                     {"os", []() {
-                         struct utsname un{};
-                         return ::uname(&un) == 0 ? std::string(un.sysname) + " " + un.machine
-                                                  : std::string("desconhecido");
-                     }()}});
+                     {"os", ax_platform()}});
         close_grace(sock);
         return;
     }
@@ -6069,36 +6684,47 @@ static void handle_conn(int sock) {
 
 // ------------------------------------------------------------------ main
 static void listener_loop(int port) {
-    int srv = ::socket(AF_INET, SOCK_STREAM, 0);
+    int srv = ax_socket(AF_INET, SOCK_STREAM, 0);
     if (srv < 0) { std::cerr << "socket falhou na porta " << port << "\n"; return; }
     int one = 1;
-    ::setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    ax_setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, (const char*)&one, sizeof one);
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_port = htons((unsigned short)port);
     addr.sin_addr.s_addr = htonl(INADDR_ANY);      // 0.0.0.0 — todas as interfaces
-    if (::bind(srv, (sockaddr*)&addr, sizeof addr) < 0) {
+    if (ax_bind(srv, &addr, sizeof addr) < 0) {
         std::cerr << "  porta " << port << " ocupada — pulando\n";
         return;
     }
-    ::listen(srv, 64);
+    ax_listen(srv, 64);
     std::cout << "  ▸ http://0.0.0.0:" << port << "  (todas as interfaces)\n";
     while (!g_stop.load()) {
-        struct pollfd pfd{srv, POLLIN, 0};
-        int pr = ::poll(&pfd, 1, 500);
+        ax_pollfd pfd{srv, AX_POLLIN, 0};
+        int pr = ax_poll(&pfd, 1, 500);
         if (pr <= 0) continue;
-        int c = ::accept(srv, nullptr, nullptr);
+        int c = ax_accept(srv);
         if (c < 0) continue;
         // v1.0.1 — higiene TCP: sem Nagle (token a token é minúsculo) e keepalive
         // CURTO (cliente morto é detectado em ~35s → o write falha → o turno
         // finaliza salvo, em vez de pendurar a sessão inteira).
         int on = 1;
-        ::setsockopt(c, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
-        ::setsockopt(c, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof on);
+        ax_setsockopt(c, IPPROTO_TCP, TCP_NODELAY, (const char*)&on, sizeof on);
+        ax_setsockopt(c, SOL_SOCKET, SO_KEEPALIVE, (const char*)&on, sizeof on);
+#ifdef _WIN32
+        // keepalive curto no Windows: WSAIoctl com SIO_KEEPALIVE_VALS (não há TCP_KEEPIDLE)
+        struct tcp_keepalive {
+            unsigned long onoff, keepalivetime, keepaliveinterval;
+        } ka{1, 15000, 5000};
+        DWORD sent = 0;
+        WinFd wf;
+        if (fd_lookup(c, wf))
+            WSAIoctl(wf.sock, SIO_KEEPALIVE_VALS, &ka, sizeof ka, nullptr, 0, &sent, nullptr, nullptr);
+#else
         int ka_idle = 15, ka_int = 5, ka_cnt = 4;
-        ::setsockopt(c, IPPROTO_TCP, TCP_KEEPIDLE, &ka_idle, sizeof ka_idle);
-        ::setsockopt(c, IPPROTO_TCP, TCP_KEEPINTVL, &ka_int, sizeof ka_int);
-        ::setsockopt(c, IPPROTO_TCP, TCP_KEEPCNT, &ka_cnt, sizeof ka_cnt);
+        ax_setsockopt(c, IPPROTO_TCP, TCP_KEEPIDLE, (const char*)&ka_idle, sizeof ka_idle);
+        ax_setsockopt(c, IPPROTO_TCP, TCP_KEEPINTVL, (const char*)&ka_int, sizeof ka_int);
+        ax_setsockopt(c, IPPROTO_TCP, TCP_KEEPCNT, (const char*)&ka_cnt, sizeof ka_cnt);
+#endif
         // v1.0.1 — ÚLTIMO recurso: exceção em QUALQUER rota derrubava o daemon
         // (std::terminate). Aqui ela morre sozinha, logada, socket limpo.
         std::thread([](int c2) {
@@ -6113,12 +6739,22 @@ static void listener_loop(int port) {
             }
         }, c).detach();
     }
-    ::close(srv);
+    ax_close(srv);
 }
 
 // senha via terminal sem eco (cadastro de usuários pela CLI)
 static std::string read_pass(const std::string& prompt) {
     std::cout << prompt << std::flush;
+#ifdef _WIN32
+    // Windows: eco do console via SetConsoleMode (termios não existe)
+    HANDLE h = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD old_mode = 0;
+    bool noecho = GetConsoleMode(h, &old_mode) != 0;
+    if (noecho) SetConsoleMode(h, old_mode & ~(DWORD)ENABLE_ECHO_INPUT);
+    std::string line;
+    std::getline(std::cin, line);
+    if (noecho) { SetConsoleMode(h, old_mode); std::cout << "\n"; }
+#else
     termios oldt{};
     int fd = ::fileno(stdin);
     bool noecho = (::tcgetattr(fd, &oldt) == 0);
@@ -6133,15 +6769,29 @@ static std::string read_pass(const std::string& prompt) {
         ::tcsetattr(fd, TCSANOW, &oldt);
         std::cout << "\n";
     }
+#endif
     while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
     return line;
 }
 static std::string g_user_cmd;   // "add:nome" | "passwd:nome" | "del:nome" | "list"
 
 int main(int argc, char** argv) {
-    ::srand((unsigned)::time(nullptr) ^ (unsigned)getpid());
+    ::srand((unsigned)::time(nullptr) ^ (unsigned)ax_getpid());
+#ifdef _WIN32
+    // Winsock é uma DLL: init obrigatório antes do primeiro socket. O console
+    // precisa de UTF-8 também (o banner tem ▸ e acentos).
+    WSADATA wsa{};
+    if (WSAStartup(MAKEWORD(2, 2), &ws) != 0) {
+        std::cerr << "AXION ERRO: Winsock não subiu\n";
+        return 1;
+    }
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
+    std::atexit([]{ WSACleanup(); });
+#else
     std::signal(SIGPIPE, SIG_IGN);
     ::umask(077);   // providers.json/api_keys/sessions nascem fechados (0600)
+#endif
 #if AXION_LITERT_DYNAMIC
     g_exe_path = argc > 0 && argv[0] ? argv[0] : "";   // LiteRT: resolve o .so relativo ao axiond
 #else
@@ -6172,10 +6822,13 @@ int main(int argc, char** argv) {
         else if (a == "--site" && i + 1 < argc) CFG.site_dir = argv[++i];
         else if (a == "--axion-dir" && i + 1 < argc) CFG.axion_dir = argv[++i];
     }
-    // ---- config default: ~/Axion ----
-    passwd* pw = ::getpwuid(::getuid());
-    std::string home = pw ? pw->pw_dir : getenv_str("HOME", ".");
+    // ---- config default: ~/Axion (Windows: %USERPROFILE%\Axion) ----
+    std::string home = ax_home();
     CFG.axion_dir = CFG.axion_dir.empty() ? getenv_str("AXION_DIR", home + "/Axion") : CFG.axion_dir;
+#ifdef _WIN32
+    // caminhos do Windows são \: o resto do código monta com "/" — converte
+    for (auto& ch : CFG.axion_dir) if (ch == '\\') ch = '/';
+#endif
 
     // ---- CLI de usuários: roda ANTES de carregar o modelo (não precisa de llama) ----
     if (!g_user_cmd.empty()) {
@@ -6235,8 +6888,15 @@ int main(int argc, char** argv) {
         for (auto* c : cands) {
             if (file_exists(CFG.axion_dir + c)) { model_env = CFG.axion_dir + c; break; }
         }
-        if (model_env.empty()) {
-            std::cerr << "AXION ERRO: modelo GGUF não achado — use --model <caminho>\n";
+        if (model_env.empty() && getenv_str("AXION_GATEWAY", "") == "1") {
+            // MODO GATEWAY: só provedores (Windows sem GGUF, ou Linux que não
+            // quer modelo local). O site inteiro funciona — chat roteia pros
+            // provedores; o "Axion local" responde aviso claro de que não há
+            // motor local nesta instalação.
+            CFG.model_path.clear();
+        } else if (model_env.empty()) {
+            std::cerr << "AXION ERRO: modelo GGUF não achado — use --model <caminho>\n"
+                         "  (ou suba só com provedores: AXION_GATEWAY=1)\n";
             return 1;
         }
     }
@@ -6245,7 +6905,7 @@ int main(int argc, char** argv) {
 
     std::cout << R"(     _    ____  __  __
     / \  |  _ \| \/  |   Axion v)" << VERSION << R"( — axiond (C++)
-   / _ \ | | | | |\/| |   llama.cpp embutido · SSE · PTY · memórias
+   / _ \ | | | | |\/| |   llama.cpp embutido · SSE · terminal · memórias
   / ___ \| |_| | |  | |   host: 0.0.0.0 — público e privado ao mesmo tempo
  /_/   \_\____/|_|  |_|)" << "\n\n";
 
@@ -6269,41 +6929,25 @@ int main(int argc, char** argv) {
     load_prompts();
     load_skills();            // ~/Axion/skills/*/SKILL.md (mcp.json é lazy, no primeiro turno code)
 
-    // dispositivo real (Android via getprop; senão uname) — vai pro system prompt
-    {
-        FILE* gp = ::popen("getprop ro.product.model 2>/dev/null", "r");
-        char db[128] = {0};
-        if (gp) {
-            if (::fgets(db, sizeof db, gp)) {
-                std::string m = trim(db);
-                if (!m.empty()) {
-                    FILE* gp2 = ::popen("getprop ro.product.brand 2>/dev/null", "r");
-                    std::string brand;
-                    if (gp2) {
-                        char bb[128] = {0};
-                        if (::fgets(bb, sizeof bb, gp2) && trim(bb) != "tablet") brand = trim(bb);
-                        ::pclose(gp2);
-                    }
-                    CFG.device = (brand.empty() ? "" : brand + " ") + m + " (Termux no Android)";
-                }
-            }
-            ::pclose(gp);
-        } else {
-            struct utsname un;
-            if (::uname(&un) == 0) CFG.device = std::string(un.machine) + " (Termux)";
-        }
-    }
+    // dispositivo real (Android via getprop; senão uname/Windows) — pro system prompt
+    CFG.device = ax_host_device();
     std::cout << "aparelho: " << CFG.device << "\n";
 
-    std::cout << "carregando modelo (" << (CFG.model_path.size() > 8
-              && CFG.model_path.compare(CFG.model_path.size() - 8, 8, ".litertlm") == 0
-                  ? "LiteRT-LM · GPU quando disponível" : "llama.cpp") << ")...\n";
-    double t0 = now_ts();
-    if (!AX_ENGINE.init(CFG.model_path, CFG.threads, CFG.ctx, CFG.n_gpu_layers)) {
-        std::cerr << "AXION ERRO: não conseguiu carregar o modelo\n";
-        return 1;
+    const bool gateway_mode = CFG.model_path.empty();   // sem motor local
+    if (gateway_mode) {
+        std::cout << "MODO GATEWAY: sem modelo local — o chat roteia pros provedores\n"
+                     "  (provedores/chaves em " << CFG.axion_dir << "/providers.json — cadastre pelo site: Provedores)\n";
+    } else {
+        std::cout << "carregando modelo (" << (CFG.model_path.size() > 8
+                  && CFG.model_path.compare(CFG.model_path.size() - 8, 8, ".litertlm") == 0
+                      ? "LiteRT-LM · GPU quando disponível" : "llama.cpp") << ")...\n";
+        double t0 = now_ts();
+        if (!AX_ENGINE.init(CFG.model_path, CFG.threads, CFG.ctx, CFG.n_gpu_layers)) {
+            std::cerr << "AXION ERRO: não conseguiu carregar o modelo\n";
+            return 1;
+        }
+        std::cout << "pronto em " << std::round(now_ts() - t0) << "s · " << CFG.threads << " threads · ctx " << CFG.ctx << "\n";
     }
-    std::cout << "pronto em " << std::round(now_ts() - t0) << "s · " << CFG.threads << " threads · ctx " << CFG.ctx << "\n";
 
     if (!AUTH->enabled_) {
         std::cout << "  acesso: " << (USERS->count() ? "DESLIGADO (--no-auth)"
@@ -6318,7 +6962,11 @@ int main(int argc, char** argv) {
     if (MEM->ok()) std::cout << "  memórias: ON (SQLite FTS5 — lembra entre chats)\n";
     std::cout << "  busca web 2.0: Bing/Wikipedia — lê as páginas e responde com citação\n";
     std::cout << "  gateway: " << PROVS->count() << " provedor(es) em ~/Axion/providers.json (0600)\n";
+#ifdef _WIN32
+    std::cout << "  /term: PowerShell de verdade via ConPTY (use com xterm.js)\n\n";
+#else
     std::cout << "  /term: bash de verdade em PTY (use com xterm.js)\n\n";
+#endif
 
     std::cout << "escutando em:\n";
     std::vector<std::thread> listeners;
