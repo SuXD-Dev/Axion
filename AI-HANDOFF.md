@@ -4,6 +4,48 @@
 > **Leia `CLAUDE.md` primeiro — ele vence este arquivo em qualquer conflito.** Este aqui só registra
 > o que foi feito, o que NÃO foi verificado e o que sobrou.
 
+## ⚡ Entrega de 26/dez (v1.3.2): ApprovalCard — fila de aprovação como card de verdade
+
+Contexto: o dono trouxe do Threads duas listas de "8 modern shadcn/React UI
+libraries 2026" (affectui, beautifului, boardui, uiarc, beui, kobra, rewampui,
+shadcnblocks) pedindo engenharia reversa dos padrões pagos. Avaliação completa
+em `docs/ui-resources.md`. O padrão #1 reversível (approval card de agent UI)
+caía em cima de uma fila REAL do axiond (`RUN:`/`MCP:` → SSE
+`{"type":"approval","id","commands"}` → `/api/step` aprova em lote), cuja UI
+era só um `<pre>` + 2 botões.
+
+**O que mudou (site only, ZERO mudança no axiond):**
+
+| Arquivo | O quê |
+| --- | --- |
+| `axion-site/components/chat/ApprovalCard.tsx` (NOVO) | Card de aprovação re-vestido na identidade (vidro do CodeLog, mono, motion): chips de risco POR COMANDO com classificador espelhando o blocklist `DANGER[]` do `axiond.cpp` (§"regras", ~L1242) + camada WARN própria (rm/git push -f/kill/chmod 777); MCP vira chip `hub` amarelo (código de terceiros); cronômetro de espera (aria-hidden, tabular-nums); badge geral (risco alto/atenção/risco baixo); entrada/saída animada; reduced-motion respeitado |
+| `axion-site/components/chat/CodeLog.tsx` | Bloco `pending` antigo (pre + 2 botões) → `<ApprovalCard>` dentro de `<AnimatePresence>` (morph de saída). Mesmos props (`onApprove(ok)`), hook `useAxionChat` intocado |
+| `axion-site/app/globals.css` | Bloco `.acard-*` (badge/timer/chip, 3 níveis de cor via `data-lv`) |
+| `axion-site/lib/version.ts` + `package.json` | `APP_VERSION` 1.3.2 (mudou algo de verdade; label V1.3 segue) |
+| `docs/ui-resources.md` | As 8 libs da segunda leva com veredito + seção "padrões pagos → componente Axion" |
+
+**Decisões tomadas (não reabra sem motivo):**
+- Decisão de aprovação continua **em lote** — o contrato `/api/step` aprova
+  tudo/nada. O card é 100% client-side; o servidor não sabe que a UI mudou.
+- `DANGER_RULES` do ApprovalCard é **espelho JS** do `DANGER[]` do axiond: se
+  você mexer no blocklist do servidor, sincronize o espelho (é cosmético no
+  cliente — o servidor continua sendo quem bloqueia de verdade).
+- `role="timer"` foi descartado de propósito (região live ticando por segundo é
+  ruído de leitor de tela); o `title` do chip carrega o "porquê" do risco.
+- anime.js segue fora (site usa `motion` v14); ver `docs/ui-resources.md`.
+
+**O que FOI verificado:** `next build` limpo (5/5 páginas, tipos válidos, `out/`
+exportado). Classificador testado por leitura contra as 9 regras do `DANGER[]`.
+
+**O que NÃO foi verificado (seja honesto):**
+- **Nada rodou no aparelho**: precisa `AXION_REBUILD_SITE=1 bash COLD.sh` no
+  Termux (ou rebuild do `out/`) e um pedido real do modo Work p/ ver o card
+  com o SSE de verdade. Estados: comandos múltiplos, MCP pendente, negar.
+- O espelho JS de `DANGER` não tem teste automatizado — se o axiond ganhar
+  regra nova, o card fica desatualizado em silêncio (só cosmético).
+- Mobile: card nunca testado em tela < 360px (chips longos têm
+  `overflow-wrap: anywhere`, mas não foi visto).
+
 ## 0. Entrega da sessão de 19/dez (v1.1): modo Code consertado + arquitetura OpenCode no axiond
 
 Contexto do pedido do dono: *"o modo Work/Code responde mensagens como se fosse o próprio

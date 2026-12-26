@@ -6,9 +6,9 @@
  */
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef } from "react";
+import { ApprovalCard } from "@/components/chat/ApprovalCard";
 import { Icon } from "@/components/Icon";
 import { Glass } from "@/components/ui/Glass";
-import { Switch } from "@/components/ui/Field";
 import { SPRING } from "@/components/ui/Sheet";
 import type { TLine } from "@/lib/chat/useAxionChat";
 import { useTheme } from "@/lib/theme/ThemeProvider";
@@ -88,29 +88,11 @@ export function CodeLog({
                 </div>
               ))}
             </div>
-            {pending && (
-              <div className="approval p-3">
-                <div className="mb-2 flex items-center gap-2 text-[13px] font-bold" style={{ color: "var(--amber)" }}>
-                  <Icon name="shield" size={18} fill />
-                  o Axion quer executar no SEU terminal:
-                </div>
-                <pre>{pending.commands.join("\n")}</pre>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button type="button" className="btn btn-primary btn-sm" onClick={() => onApprove(true)}>
-                    <Icon name="check" size={17} weight={700} />
-                    permitir
-                  </button>
-                  <button type="button" className="btn btn-danger btn-sm" onClick={() => onApprove(false)}>
-                    <Icon name="close" size={16} />
-                    negar
-                  </button>
-                  <span className="ml-1 flex items-center gap-2 text-xs" style={{ color: "var(--mut)" }}>
-                    <Switch checked={auto} onChange={onAuto} label="auto-aprovar nesta conversa" />
-                    auto-aprovar nesta conversa
-                  </span>
-                </div>
-              </div>
-            )}
+            <AnimatePresence initial={false}>
+              {pending && (
+                <ApprovalCard key="acard" commands={pending.commands} auto={auto} onAuto={onAuto} onApprove={onApprove} />
+              )}
+            </AnimatePresence>
           </Glass>
         </motion.section>
       )}

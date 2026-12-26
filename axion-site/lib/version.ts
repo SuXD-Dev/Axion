@@ -1,4 +1,4 @@
 /** Versão da interface (o backend reporta a dele em /api/health). */
-export const APP_VERSION = "1.3.0";
+export const APP_VERSION = "1.3.2";
 /** Rótulo curto exibido no badge da barra lateral e no "sobre" dos Ajustes. */
 export const APP_LABEL = "V1.3";

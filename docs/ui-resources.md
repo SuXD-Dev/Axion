@@ -19,6 +19,33 @@ ou o link do post, extraio o resto. Prováveis ausentes pelo nicho: motion.dev
 (documentação do `motion` que já usamos), aceternity/ui, magicui.design,
 tweakcn (theme editor p/ shadcn), fonts.google.com, resumd.tdandy.me…
 
+## Segunda leva (dois posts "8 modern shadcn/React UI libraries 2026", 2026-12-26)
+
+Todas as 8 foram abertas/verificadas (site + npm + GitHub). Quatro são MIT de
+verdade e conversam direto com o Axion:
+
+| Recurso | O que é | Serve pro Axion? |
+|---|---|---|
+| **affectui.com** | 338 itens de UI p/ agentes (árvores, traces, approvals, tool calls, contexto/custo) em 5 categorias; **75 free MIT** (2.5k★, `flohoeller/affectui`), Pro $249 única. Cada item = 1 .tsx auto-contido, shadcn CLI + MCP | **O mais alinhado do lote.** O catálogo inteiro é o vocabulário do harness. Approvals com countdown/morph e Tool Call Card são os padrões que já re-implementamos à mão no ApprovalCard (v1.3.2) — sem código copiado,MIT como referência de padrão |
+| **beautifului.dev** | ~27 primitivos p/ "AI-native apps" (Thinking, Streaming, Approval Card com TODOS os estados, Tool Chips, Task Plan, Prompt Bar) num demo "Ice Cream Harness". MIT, copy-paste via newsletter | **Padrão-ouro de referência** p/ o feel de harness. Os estados de approval (Waiting/Expired/Timed out/Failed/Approved) viraram o spec mental do nosso card |
+| **boardui.com** | 105 componentes + 19 charts + 21 templates de dashboard (React 19, Tailwind v4, React Aria, TanStack). Free = MIT no GitHub + CLI `npx boardui@latest`; Pro $179/$249/$449 única | **Só se o Axion ganhar telas de produto.** O bloco Agentic (Agent limits, Composer loader) é bom, mas dashboard completo é outro produto — não é o DNA Axion |
+| **uiarc.dev** | 226 componentes + 110 blocks "calm motion", v2 recém-saída. Free: 124 componentes; Pro $249 única. shadcn CLI (`@uiarc/button`) + MCP (`claude mcp add ... arc`) + skill/llms.txt | **Concorrente do beui no nicho motion.** O Revenue globe/Customer galaxy são parentes do `dotted-globe` anotado pro OpenCode Look. Fica como opção paga se um dia valer comprar em vez de construir |
+| **beui.dev** | 247 componentes React + 100 RN com Motion+Tailwind. Free MIT; Pro $199 (promo) única. shadcn CLI + MCP + skill + RN via `beui-native` | **Candidato a "próxima lib instalada"** — MIT, mesma stack de animação que o site já usa (`motion`), instala estilo shadcn. Mas pelo Contract: nada entra sem re-vestir; o valor aqui é micro-interação (Magnetic Button, OTP Input) p/ polir o composer |
+| **kobra.systems** | 120+ componentes drop-in shadcn c/ motion e a11y, seções Agents/Generative UI (Reasoning Steps, Trace Waterfall, Plan/Question Card). MIT + 11 free; Pro $199 única | **Referência** — os componentes de agente são literalmente o que construímos à mão (CodeLog, planos, streaming). Não instalar; estudar os padrões de a11y deles |
+| **rewampui.com** | Showcase de componentes Framer Motion + Three.js. CLI próprio MIT (`rewampui` v0.1.1 no npm, repo `palakonweb/Rewamp-UI`) | **Baixa prioridade.** SPA que nem renderiza sem JS, CLI v0.1.1 (jovem), e Three.js o site já domina (KurageField, wallpaper). Curiosidade, não ferramenta |
+| **shadcnblocks.com** | 3.500+ blocks/templates shadcn. Free tier existe; Premium $299 (Standard) / $399 (Team) — licença própria (não MIT) | **Não.** Bloco pronto de marketing/landing é o oposto do DNA Axion (anti-genérico do Contract). Licença restritiva em cima disso |
+
+### Padrões pagos que viraram componente Axion (engenharia reversa, sem código copiado)
+1. **ApprovalCard** (v1.3.2, `components/chat/ApprovalCard.tsx`) — reversa dos
+   approval cards do affectui/beautifului/kobra, aplicada sobre a fila REAL do
+   axiond (`RUN:`/`MCP:`, SSE `{"type":"approval"}`): chips de risco POR COMANDO
+   espelhando o blocklist `DANGER[]` do servidor, MCP como chip próprio,
+   cronômetro de espera, badge geral, morph de saída. Decisão continua em lote
+   (`/api/step`) — o card é 100% client-side, zero mudança no servidor.
+2. **Próximos na fila** (quando a feature real existir): Tool Call Card com
+   timer/fold (affectui), Task Plan (beautifului — depende de o axiond expor
+   planos), Trace Waterfall (kobra/affectui — depende de telemetria de run).
+
 ## Como isso conecta no que já foi feito (v1.3.x)
 - **Kurage Dashboard (HorizonX)**: integrado no site v1.3.0 (KurageField +
   Ctrl K + Blur). Nota completa em `docs/horizonx.md`.

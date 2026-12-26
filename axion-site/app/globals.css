@@ -534,6 +534,18 @@
   .approval { border-top: 1px solid color-mix(in srgb, var(--c-warning) 60%, transparent); background: color-mix(in srgb, var(--c-warning) 8%, transparent); }
   .approval pre { margin: 0 0 10px; padding: 10px 12px; border-radius: 10px; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--c-text); background: color-mix(in srgb, var(--c-bg2) 80%, transparent); border: 1px solid var(--line); }
 
+  /* ---------- approval card (chips de risco por comando) ---------- */
+  .acard-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2.5px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.4px; text-transform: uppercase; }
+  .acard-badge[data-lv="danger"] { color: var(--red); background: color-mix(in srgb, var(--red) 14%, transparent); border: 1px solid color-mix(in srgb, var(--red) 45%, transparent); }
+  .acard-badge[data-lv="warn"] { color: var(--amber); background: color-mix(in srgb, var(--amber) 12%, transparent); border: 1px solid color-mix(in srgb, var(--amber) 40%, transparent); }
+  .acard-badge[data-lv="ok"] { color: var(--green); background: color-mix(in srgb, var(--green) 10%, transparent); border: 1px solid color-mix(in srgb, var(--green) 35%, transparent); }
+  .acard-timer { display: inline-flex; align-items: center; gap: 4px; padding: 2.5px 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 11px; font-weight: 500; color: var(--mut); background: color-mix(in srgb, var(--c-surface2) 55%, transparent); border: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  .acard-chip { display: flex; align-items: flex-start; gap: 7px; padding: 7px 10px; border-radius: 10px; font-family: var(--font-mono); font-size: 12.3px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--c-text); background: color-mix(in srgb, var(--c-bg2) 78%, transparent); border: 1px solid var(--line); }
+  .acard-chip[data-lv="danger"] { border-color: color-mix(in srgb, var(--red) 50%, transparent); background: color-mix(in srgb, var(--red) 7%, var(--c-bg2) 78%); }
+  .acard-chip[data-lv="warn"] { border-color: color-mix(in srgb, var(--amber) 38%, transparent); }
+  .acard-chip[data-lv="ok"] { border-color: var(--line); }
+  .acard-chip .msr { margin-top: 2px; }
+
   /* ---------- composer ---------- */
   .mode-switch { display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; flex: none; background: color-mix(in srgb, var(--c-bg2) 62%, transparent); border: 1px solid var(--line); }
   .mode-chip { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; font-size: 12.5px; font-weight: 700; color: var(--c-text3); cursor: pointer; transition: color 0.18s ease; }
