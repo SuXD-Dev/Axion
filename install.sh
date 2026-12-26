@@ -79,8 +79,9 @@ if [ ! -f "$LLAMA_DIR/build/bin/libllama.so" ]; then
   if [ ! -d "$LLAMA_DIR" ]; then
     git clone --depth 1 https://github.com/ggml-org/llama.cpp "$LLAMA_DIR" \
       || die "clone do llama.cpp falhou (sem internet?)"
-    git -C "$LLAMA_DIR" fetch --depth 1 origin 9c003a9 2>/dev/null \
-      && git -C "$LLAMA_DIR" checkout 9c003a9 2>/dev/null \
+    # GitHub SÓ aceita SHA COMPLETO em fetch de ref (o curto não resolve mais)
+    git -C "$LLAMA_DIR" fetch --depth 1 origin 9c003a97ab34a69cc49243f9b02014038205ffae 2>/dev/null \
+      && git -C "$LLAMA_DIR" checkout 9c003a97ab34a69cc49243f9b02014038205ffae 2>/dev/null \
       || warn "pin 9c003a9 falhou — seguindo no HEAD"
   fi
   cd "$LLAMA_DIR"
@@ -120,6 +121,18 @@ else
       https://github.com/nlohmann/json/releases/download/v3.11.3/json.hpp \
       || die "sem internet e sem deps/nlohmann/json.hpp no pacote"
   fi
+  # headers do LiteRT-LM (vendados em axion-cpp/litert/) — a CÓPIA de build
+  # precisa deles pro #include "litert/engine.h" resolver (bug v1.2/v1.3:
+  # 'litert/engine.h' not found). Sem headers: compila SEM LiteRT (só .gguf)
+  LITERT_FLAGS=""
+  if [ -f "$SRC_DIR/axion-cpp/litert/engine.h" ]; then
+    mkdir -p "$BUILD_DIR/litert"
+    cp "$SRC_DIR/axion-cpp/litert/"*.h "$BUILD_DIR/litert/"
+    ok "headers LiteRT presentes (.litertlm/.task na ativa)"
+  else
+    LITERT_FLAGS="-DAXION_LITERT_DYNAMIC=0"
+    warn "sem headers LiteRT no pacote — axiond só .gguf (git pull p/ .litertlm)"
+  fi
   LINK_LIBS="-lsqlite3"
   for l in pthread dl util; do
     if echo 'int main(){return 0;}' | "$CXX_BIN" -x c++ - -l"$l" -o /dev/null 2>/dev/null; then
@@ -127,7 +140,8 @@ else
     fi
   done
   "$CXX_BIN" -std=c++17 -O2 -o "$BUILD_DIR/axiond" "$BUILD_DIR/axiond.cpp" \
-    -I"$BUILD_DIR/deps" -I"$LLAMA_DIR/include" -I"$LLAMA_DIR/ggml/include" \
+    -I"$BUILD_DIR" -I"$BUILD_DIR/deps" -I"$LLAMA_DIR/include" -I"$LLAMA_DIR/ggml/include" \
+    $LITERT_FLAGS \
     "$LLAMA_DIR/build/bin/libllama.so" "$LLAMA_DIR/build/bin/libggml.so" \
     "$LLAMA_DIR/build/bin/libggml-base.so" "$LLAMA_DIR/build/bin/libggml-cpu.so" \
     $LINK_LIBS \

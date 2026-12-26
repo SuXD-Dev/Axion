@@ -230,7 +230,7 @@ static int getenv_int(const char* k, int dflt) {
 //   5. try/catch: exceção num turno era std::terminate e DERRUBAVA O DAEMON
 //      inteiro (todas as conexões caiam juntas). Agora: evento error+done,
 //      log em ~/Axion/axiond_errors.log, daemon continua vivo.
-static const char* VERSION = "1.2.0";
+static const char* VERSION = "1.2.1";
 struct Config {
     std::string axion_dir;      // ~/Axion (ou AXION_DIR)
     std::string model_path;     // GGUF
@@ -800,6 +800,9 @@ public:
     }
 };
 LiteRtEngine* LiteRtEngine::g_cb_engine = nullptr;
+#endif // AXION_LITERT_DYNAMIC (só a classe LiteRT; Llama/AxionEngine ficam SEMPRE
+       // no binário — bug v1.2/v1.3: o #endif engolia o AX_ENGINE e o build
+       // com -DAXION_LITERT_DYNAMIC=0 nem linkava)
 
 // ------------------------------------------------ engine dispatcher por extensão
 // .gguf → LlamaEngine · .litertlm/.task → LiteRtEngine (dlopen; ausência =
@@ -875,7 +878,6 @@ struct AxionEngine {
     const char* name() const { return is_litert_ ? "litert" : "llama.cpp"; }
 };
 static AxionEngine AX_ENGINE;
-#endif // AXION_LITERT_DYNAMIC
 
 // ------------------------------------------------------------------ acesso (username + password)
 // Login por usuário e senha, cadastro pela CLI: axiond --add-user NOME.
@@ -6140,7 +6142,11 @@ int main(int argc, char** argv) {
     ::srand((unsigned)::time(nullptr) ^ (unsigned)getpid());
     std::signal(SIGPIPE, SIG_IGN);
     ::umask(077);   // providers.json/api_keys/sessions nascem fechados (0600)
+#if AXION_LITERT_DYNAMIC
     g_exe_path = argc > 0 && argv[0] ? argv[0] : "";   // LiteRT: resolve o .so relativo ao axiond
+#else
+    (void)argc; (void)argv;   // sem LiteRT no pacote: main(argc, argv) fica sem uso aqui
+#endif
 
     // ---- args ----
     std::string model_env = getenv_str("AXION_MODEL", "");

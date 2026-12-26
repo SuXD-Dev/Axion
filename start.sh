@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-#  start.sh — Axion V1.2.0 "COLD EDITION" — o script que faz TUDO
+#  start.sh — Axion V1.2.1 "COLD EDITION" — o script que faz TUDO
 #
 #  V1.2.0 (LiteRT-LM como engine raiz + Linux de verdade):
 #         · modelos .litertlm (Gemma 4 E2B!) no LiteRT-LM da Google com GPU —
@@ -207,7 +207,7 @@ die()  { printf "  ${R}✗ %s${N}\n" "$1"; exit 1; }
 
 cat << 'BANNER'
      _    ____  __  __
-    / \  |  _ \| \/  |     Axion V1.2.0 — start.sh
+    / \  |  _ \| \/  |     Axion V1.2.1 — start.sh
    / _ \ | | | | |\/| |     backend C++17 · llama.cpp · tudo num binário
   / ___ \| |_| | |  | |     AxionAI v1.0 (pensa escrevendo e APAGA) · AxionCode CLI
  /_/   \_\____/|_|  |_|     por A57 User ~ [suxd@sm-a576b]
@@ -275,9 +275,11 @@ if [ "$RUN_ONLY" = "0" ]; then
     say "compilando o llama.cpp (uma vez só — demora um pouco)..."
     if [ ! -d "$LLAMA_DIR" ]; then
       runv "git clone llama.cpp (github)" git clone --depth 1 https://github.com/ggml-org/llama.cpp "$LLAMA_DIR"
-      # pin no commit em que o axiond desta versão foi testado (ABI da libllama)
-      git -C "$LLAMA_DIR" fetch --depth 1 origin 9c003a9 2>/dev/null \
-        && git -C "$LLAMA_DIR" checkout 9c003a9 2>/dev/null \
+      # pin no commit em que o axiond desta versão foi testado (ABI da libllama).
+      # GitHub SÓ aceita SHA COMPLETO em fetch de ref (o curto 9c003a9 parou de
+      # resolver — era o "! pin falhou" silencioso; commit existe, era só o form
+      git -C "$LLAMA_DIR" fetch --depth 1 origin 9c003a97ab34a69cc49243f9b02014038205ffae 2>/dev/null \
+        && git -C "$LLAMA_DIR" checkout 9c003a97ab34a69cc49243f9b02014038205ffae 2>/dev/null \
         || warn "pin 9c003a9 falhou — seguindo no HEAD (deve funcionar)"
     fi
     cd "$LLAMA_DIR"
@@ -321,6 +323,19 @@ if [ "$RUN_ONLY" = "0" ]; then
       curl -fsSL -o "$BUILD_DIR/deps/nlohmann/json.hpp" https://github.com/nlohmann/json/releases/download/v3.11.3/json.hpp \
         || die "sem internet e sem deps/nlohmann/json.hpp no pacote"
     fi
+    # headers do LiteRT-LM (vendados em axion-cpp/litert/) — a CÓPIA de build
+    # em $BUILD_DIR precisa deles pro #include "litert/engine.h" resolver
+    # (bug real v1.2/v1.3: só o json.hpp ia junto → 'litert/engine.h' not found
+    # no Termux). Sem os headers (pacote velho): compila SEM LiteRT (só .gguf)
+    LITERT_FLAGS=""
+    if [ -f "$SRC_DIR/axion-cpp/litert/engine.h" ]; then
+      mkdir -p "$BUILD_DIR/litert"
+      cp "$SRC_DIR/axion-cpp/litert/"*.h "$BUILD_DIR/litert/"
+      ok "headers LiteRT presentes (.litertlm/.task na ativa)"
+    else
+      LITERT_FLAGS="-DAXION_LITERT_DYNAMIC=0"
+      warn "sem headers LiteRT no pacote — axiond só .gguf (rebaixe o repo p/ .litertlm)"
+    fi
     # libs opcionais: no Android/bionic -lutil não existe (forkpty já é libc)
     LINK_LIBS="-lsqlite3"
     for l in pthread dl util; do
@@ -329,7 +344,8 @@ if [ "$RUN_ONLY" = "0" ]; then
       fi
     done
     runv "compile do axiond (C++17, $(uname -m))" "$CXX_BIN" -std=c++17 -O2 -Wno-deprecated-declarations -o "$BUILD_DIR/axiond" "$BUILD_DIR/axiond.cpp" \
-      -I"$BUILD_DIR/deps" -I"$LLAMA_DIR/include" -I"$LLAMA_DIR/ggml/include" \
+      -I"$BUILD_DIR" -I"$BUILD_DIR/deps" -I"$LLAMA_DIR/include" -I"$LLAMA_DIR/ggml/include" \
+      $LITERT_FLAGS \
       "$LLAMA_DIR/build/bin/libllama.so" "$LLAMA_DIR/build/bin/libggml.so" \
       "$LLAMA_DIR/build/bin/libggml-base.so" "$LLAMA_DIR/build/bin/libggml-cpu.so" \
       $LINK_LIBS \
