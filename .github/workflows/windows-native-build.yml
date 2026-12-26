@@ -28,22 +28,20 @@ jobs:
           & "$vcpkgdir\vcpkg.exe" install sqlite3 --triplet x64-windows
           if ($LASTEXITCODE -ne 0) { throw "vcpkg install sqlite3 falhou" }
 
-      # ---- o exe: MSVC direto (sqlite3.h/lib do installed do vcpkg) ----
+      # ---- o exe: MSVC via vcvars (cl não vem no PATH do runner) ----
       - name: Build axiond.exe (MSVC, gateway mode)
-        shell: pwsh
+        shell: cmd
         run: |
-          $vcpkgdir = $env:VCPKG_INSTALLATION_ROOT
-          $incdir = "$vcpkgdir\installed\x64-windows\include"
-          $libdir = "$vcpkgdir\installed\x64-windows\lib"
-          Write-Host "sqlite3.h em: $incdir"
-          if (-not (Test-Path "$incdir\sqlite3.h")) { throw "sqlite3.h não achado" }
-          cl /std:c++17 /EHsc /O2 /utf-8 /W3 /D_CRT_SECURE_NO_WARNINGS /DAXION_LITERT_DYNAMIC=0 `
-            /I"axion-cpp/deps" /I"$incdir" `
-            axion-cpp/axiond.cpp `
-            /link /DEBUG:NONE ws2_32.lib user32.lib advapi32.lib shell32.lib ole32.lib "$libdir\sqlite3.lib" `
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set VSPATH=%%i
+          call "%VSPATH%\VC\Auxiliary\Build\vcvars64.bat"
+          set VCPKGDIR=%VCPKG_INSTALLATION_ROOT%
+          cl /std:c++17 /EHsc /O2 /utf-8 /W3 /D_CRT_SECURE_NO_WARNINGS /DAXION_LITERT_DYNAMIC=0 ^
+            /I"axion-cpp/deps" /I"%VCPKGDIR%\installed\x64-windows\include" ^
+            axion-cpp/axiond.cpp ^
+            /link /DEBUG:NONE ws2_32.lib user32.lib advapi32.lib shell32.lib ole32.lib "%VCPKGDIR%\installed\x64-windows\lib\sqlite3.lib" ^
             /OUT:axiond.exe
-          if (-not (Test-Path axiond.exe)) { throw "build falhou" }
-          .\axiond.exe --version
+          if not exist axiond.exe exit /b 1
+          axiond.exe --version
 
       - name: Smoke test (gateway mode, porta de teste)
         shell: pwsh
