@@ -57,12 +57,14 @@ jobs:
             axion-cpp/axiond.cpp ^
             /link /DEBUG:NONE ws2_32.lib user32.lib advapi32.lib shell32.lib ole32.lib "%VCPKGDIR%\installed\x64-windows\lib\sqlite3.lib" llama.cpp/build/src/Release/llama.lib ^
             /OUT:axiond.exe
+          REM DLLs TODAS em bin\Release (só a .lib de import fica em src\Release)
           copy llama.cpp\build\bin\Release\llama.dll .
-          copy llama.cpp\build\ggml\src\Release\ggml.dll .
-          copy llama.cpp\build\ggml\src\Release\ggml-base.dll .
-          copy llama.cpp\build\ggml\src\Release\ggml-cpu.dll .
+          copy llama.cpp\build\bin\Release\ggml.dll .
+          copy llama.cpp\build\bin\Release\ggml-base.dll .
+          copy llama.cpp\build\bin\Release\ggml-cpu.dll .
           if not exist axiond.exe exit /b 1
           axiond.exe --version
+          if errorlevel 1 exit /b 1
 
       - name: Smoke test (gateway mode, porta de teste)
         shell: pwsh
