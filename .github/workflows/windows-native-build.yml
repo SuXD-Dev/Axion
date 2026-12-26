@@ -55,12 +55,12 @@ jobs:
           cl /std:c++17 /EHsc /O2 /utf-8 /W3 /D_CRT_SECURE_NO_WARNINGS /DAXION_LITERT_DYNAMIC=0 ^
             /I"axion-cpp/deps" /I"llama.cpp/include" /I"llama.cpp/ggml/include" /I"%VCPKGDIR%\installed\x64-windows\include" ^
             axion-cpp/axiond.cpp ^
-            /link /DEBUG:NONE ws2_32.lib user32.lib advapi32.lib shell32.lib ole32.lib "%VCPKGDIR%\installed\x64-windows\lib\sqlite3.lib" llama.cpp/build/bin/Release/llama.lib ^
+            /link /DEBUG:NONE ws2_32.lib user32.lib advapi32.lib shell32.lib ole32.lib "%VCPKGDIR%\installed\x64-windows\lib\sqlite3.lib" llama.cpp/build/src/Release/llama.lib ^
             /OUT:axiond.exe
           copy llama.cpp\build\bin\Release\llama.dll .
-          copy llama.cpp\build\bin\Release\ggml.dll .
-          copy llama.cpp\build\bin\Release\ggml-base.dll .
-          copy llama.cpp\build\bin\Release\ggml-cpu.dll .
+          copy llama.cpp\build\ggml\src\Release\ggml.dll .
+          copy llama.cpp\build\ggml\src\Release\ggml-base.dll .
+          copy llama.cpp\build\ggml\src\Release\ggml-cpu.dll .
           if not exist axiond.exe exit /b 1
           axiond.exe --version
 
