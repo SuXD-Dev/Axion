@@ -6796,7 +6796,7 @@ int main(int argc, char** argv) {
     // Winsock é uma DLL: init obrigatório antes do primeiro socket. O console
     // precisa de UTF-8 também (o banner tem ▸ e acentos).
     WSADATA wsa{};
-    if (WSAStartup(MAKEWORD(2, 2), &ws) != 0) {
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
         std::cerr << "AXION ERRO: Winsock não subiu\n";
         return 1;
     }
