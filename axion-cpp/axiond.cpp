@@ -92,6 +92,7 @@
 #define NOMINMAX          // windows.h define max/min — quebra std::max/std::min
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <mstcpip.h>      // SIO_KEEPALIVE_VALS (keepalive curto)
 #include <windows.h>
 #include <conio.h>
 #include <direct.h>       // _getcwd
@@ -1555,7 +1556,12 @@ public:
     static long long mtime_ns_of(const std::string& p) {
         struct stat st{};
         if (::stat(p.c_str(), &st) != 0) return 0;
+#ifdef _WIN32
+        // MSVC não tem st_mtim: st_mtime (segundos) basta pro freshness check
+        return (long long)st.st_mtime * 1000000000LL;
+#else
         return (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
+#endif
     }
     void ensure_fresh() {
         long long mt = mtime_ns_of(path_);
@@ -4801,8 +4807,8 @@ static bool recv_http(int sock, HttpReq& req, int timeout_s = 30) {
     if (it != req.headers.end()) {
         size_t want = (size_t)atoi(it->second.c_str());
         while (req.body.size() < want && Clock::now() < deadline) {
-            struct pollfd pfd{sock, POLLIN, 0};
-            int pr = ::poll(&pfd, 1, 500);
+            ax_pollfd pfd{sock, AX_POLLIN, 0};
+            int pr = ax_poll(&pfd, 1, 500);
             if (pr <= 0) continue;
             int n = ax_recv(sock, tmp, (int)sizeof tmp, 0);
             if (n <= 0) break;
@@ -6049,7 +6055,11 @@ static void log_crash(const char* onde, const char* oque) {
     char tbuf[64] = {0};
     time_t t = ::time(nullptr);
     struct tm tmv{};
+#ifdef _WIN32
+    localtime_s(&tmv, &t);
+#else
     localtime_r(&t, &tmv);
+#endif
     ::strftime(tbuf, sizeof tbuf, "%F %T", &tmv);
     std::cerr << "AXION ERRO INTERNO (" << onde << "): " << (oque ? oque : "?") << "\n";
     if (!f) return;
@@ -6216,7 +6226,7 @@ static void handle_conn(int sock) {
             if (USERS->verify(name, pass, &u)) {
                 hp.json_out({{"token", AUTH->issue(u)}, {"user", u.name}, {"limit_s", u.limit_s}});
             } else {
-                ::usleep(400000);   // freio pra força bruta
+                ax_sleep_ms(400);   // freio pra força bruta
                 hp.json_out({{"error","usuário ou senha errados"},
                              {"auth_required", AUTH->active()}}, AUTH->active() ? 401 : 400);
             }
