@@ -40,7 +40,21 @@ compilar dentro do WSL; o Tauri deixava o motor no WSL). Agora o `axiond.cpp`
 **O que FOI verificado:**
 - `g++ -fsyntax-only` E compilação completa `-c -O2` no Linux (headers
   llama.cpp@HEAD do repo): **0 erros** — a porta não quebrou o build Linux/Termux.
-- 456 símbolos no .o final; deprecation warnings são os pré-existentes do HEAD.
+- **CI windows-latest (8+ rodadas iterando): o MSVC COMPILA e LINKA o axiond.cpp
+  inteiro** — o axiond.exe nasce. Lições de cada rodada (se o CI voltar a falhar,
+  comece por aqui):
+  1. `lukka/run-vcpkg` exige `builtin-baseline` no manifest → usar
+     `vcpkg install sqlite3` direto do `$env:VCPKG_INSTALLATION_ROOT` do runner;
+  2. `cl` NÃO está no PATH do pwsh → `shell: cmd` + `vcvars64.bat` via vswhere;
+  3. `windows.h` define `max/min` → `#define NOMINMAX` antes de winsock2.h;
+  4. MSVC não tem `localtime_r`/`st_mtim`/`usleep`/`poll` → guards
+     `localtime_s`×3, `st_mtime` shim, `ax_sleep_ms`, `ax_poll`;
+  5. `SIO_KEEPALIVE_VALS` precisa de `<mstcpip.h>`;
+  6. typo `&ws` vs `wsa` no WSAStartup (meu);
+  7. cmake MSVC multi-config: `.lib` de import em `build/src/Release`, mas as
+     **DLLs todas em `build/bin/Release`** (llama.dll, ggml.dll, ggml-base.dll,
+     ggml-cpu.dll) — o `0xC0000135` (DLL_NOT_FOUND) do smoke era só isso;
+  8. `llama.cpp/` é gitignored → o CI clona com o pin `9c003a9…` (mesmo do start.sh).
 
 **O que NÃO foi verificado (seja honesto):**
 - **O .exe NÃO compilou neste sandbox** (sem MSVC/MinGW aqui): quem valida é o
