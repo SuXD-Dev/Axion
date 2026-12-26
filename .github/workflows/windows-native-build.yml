@@ -19,6 +19,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # ---- llama.cpp: headers (o repo gitignora o clone; pin do start.sh) ----
+      - name: llama.cpp headers
+        shell: cmd
+        run: |
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp llama.cpp
+          git -C llama.cpp fetch --depth 1 origin 9c003a97ab34a69cc49243f9b02014038205ffae
+          git -C llama.cpp checkout 9c003a97ab34a69cc49243f9b02014038205ffae
+
       # ---- sqlite3: vcpkg do runner (cacheado) — o único dependency de verdade ----
       - name: sqlite3 via vcpkg
         shell: pwsh
@@ -28,6 +36,15 @@ jobs:
           & "$vcpkgdir\vcpkg.exe" install sqlite3 --triplet x64-windows
           if ($LASTEXITCODE -ne 0) { throw "vcpkg install sqlite3 falhou" }
 
+      # ---- libllama (o motor .gguf local; modelo é opcional no Windows) ----
+      - name: libllama via cmake (MSVC)
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set VSPATH=%%i
+          call "%VSPATH%\VC\Auxiliary\Build\vcvars64.bat"
+          cmake -S llama.cpp -B llama.cpp/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_CURL=OFF
+          cmake --build llama.cpp/build --config Release -j --target llama
+
       # ---- o exe: MSVC via vcvars (cl não vem no PATH do runner) ----
       - name: Build axiond.exe (MSVC, gateway mode)
         shell: cmd
@@ -36,10 +53,14 @@ jobs:
           call "%VSPATH%\VC\Auxiliary\Build\vcvars64.bat"
           set VCPKGDIR=%VCPKG_INSTALLATION_ROOT%
           cl /std:c++17 /EHsc /O2 /utf-8 /W3 /D_CRT_SECURE_NO_WARNINGS /DAXION_LITERT_DYNAMIC=0 ^
-            /I"axion-cpp/deps" /I"%VCPKGDIR%\installed\x64-windows\include" ^
+            /I"axion-cpp/deps" /I"llama.cpp/include" /I"llama.cpp/ggml/include" /I"%VCPKGDIR%\installed\x64-windows\include" ^
             axion-cpp/axiond.cpp ^
-            /link /DEBUG:NONE ws2_32.lib user32.lib advapi32.lib shell32.lib ole32.lib "%VCPKGDIR%\installed\x64-windows\lib\sqlite3.lib" ^
+            /link /DEBUG:NONE ws2_32.lib user32.lib advapi32.lib shell32.lib ole32.lib "%VCPKGDIR%\installed\x64-windows\lib\sqlite3.lib" llama.cpp/build/bin/Release/llama.lib ^
             /OUT:axiond.exe
+          copy llama.cpp\build\bin\Release\llama.dll .
+          copy llama.cpp\build\bin\Release\ggml.dll .
+          copy llama.cpp\build\bin\Release\ggml-base.dll .
+          copy llama.cpp\build\bin\Release\ggml-cpu.dll .
           if not exist axiond.exe exit /b 1
           axiond.exe --version
 
@@ -78,6 +99,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist/Axion | Out-Null
           Copy-Item axiond.exe dist/Axion/
+          Copy-Item llama.dll,ggml.dll,ggml-base.dll,ggml-cpu.dll dist/Axion/
           Copy-Item -Recurse axion-site/out dist/Axion/site
           Copy-Item axion-windows/Axion.cmd dist/Axion/
           Copy-Item axion-windows/axion.ps1 dist/Axion/

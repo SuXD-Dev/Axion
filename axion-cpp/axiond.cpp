@@ -89,6 +89,7 @@
 //     compila nativa) — mas o servidor também sobe em MODO GATEWAY (sem GGUF,
 //     só provedores) quando não há modelo: o Windows do usuário não precisa
 //     de GGUF pra usar o Axion com os provedores da rede.
+#define NOMINMAX          // windows.h define max/min — quebra std::max/std::min
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
@@ -565,7 +566,11 @@ static std::string now_iso() {
     char buf[40];
     std::time_t t = std::time(nullptr);
     std::tm tm{};
+#ifdef _WIN32
+    localtime_s(&tm, &t);          // MSVC/MinGW: args invertidos do localtime_r
+#else
     localtime_r(&t, &tm);
+#endif
     std::strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%S", &tm);
     return buf;
 }
