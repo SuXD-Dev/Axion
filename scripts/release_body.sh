@@ -76,22 +76,26 @@ bash start.sh                     # deps + build + modelo + site + sobe tudo
 bash start.sh --add-user SEU-NOME # cria seu acesso (senha pedida no terminal)
 \`\`\`
 
-**Windows** — installer nativo (Tauri 2, Mica/Acrylic, tray), sem Termux/WSL na mão:
+**Windows** — o jeito mais fácil é o **PORTÁTIL** (extrair e rodar, dados em `.\data`,
+pendrive-friendly); os installers ficam pra quem prefere app gravado (Tauri 2, Mica/Acrylic, tray):
 
 | Asset da release | Para quê |
 | --- | --- |
+| \`Axion-${TAG}-portable-win64.zip\` | **Edição portátil** — extrair → dois cliques em \`Axion-Portable.cmd\`. axiond.exe + TODAS as DLLs + runtime VC + site: a máquina não precisa de nada |
 | \`Axion-${TAG}-win64-*x64-setup.exe\` | Windows 64 bits (installer NSIS) |
 | \`Axion-${TAG}-win32-*x86-setup.exe\` | Windows 32 bits (installer NSIS) |
 | \`Axion-${TAG}-*.msi\` | os mesmos installers em formato MSI (win64 e win32) |
 
-**Linux (ARM64 e x86_64)** — tar.gz com axiond + libllama + liblitert-lm pré-compilados (não compila nada):
+Guia completo do portátil: [portable/PORTABLE.md](https://github.com/SuXD-Dev/Axion/blob/main/portable/PORTABLE.md).
+
+**Linux (ARM64 e x86_64)** — tar.gz portátil: axiond + libllama + liblitert-lm + **site pré-compilado** + launcher (não compila nada, nada no home):
 
 \`\`\`bash
 curl -fsSL -o axion.tar.gz \\
   https://github.com/SuXD-Dev/Axion/releases/latest/download/Axion-latest-linux-x86_64.tar.gz
-mkdir axion && tar xzf axion.tar.gz -C axion && cd axion
-export LD_LIBRARY_PATH="\$PWD/lib:\$LD_LIBRARY_PATH"
-./axiond --axion-dir ~/Axion --site src/axion-site/out
+# (ARM64: troque x86_64 por aarch64)
+mkdir axion && tar xzf axion.tar.gz -C axion && cd Axion-linux
+bash axion-portable.sh             # sobe com dados em ./data e abre o navegador
 \`\`\`
 
 Ou do fonte (qualquer distro): \`git clone … && bash start.sh\` — o script detecta apt/dnf/pacman/apk.

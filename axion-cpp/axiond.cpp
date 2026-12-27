@@ -724,7 +724,7 @@ static int getenv_int(const char* k, int dflt) {
 //   5. try/catch: exceção num turno era std::terminate e DERRUBAVA O DAEMON
 //      inteiro (todas as conexões caiam juntas). Agora: evento error+done,
 //      log em ~/Axion/axiond_errors.log, daemon continua vivo.
-static const char* VERSION = "1.3.1";
+static const char* VERSION = "1.3.2";
 struct Config {
     std::string axion_dir;      // ~/Axion (ou AXION_DIR)
     std::string model_path;     // GGUF
