@@ -4,6 +4,34 @@
 > **Leia `CLAUDE.md` primeiro — ele vence este arquivo em qualquer conflito.** Este aqui só registra
 > o que foi feito, o que NÃO foi verificado e o que sobrou.
 
+## ⚡ Entrega de 27/dez (v1.3.1): Edição PORTÁTIL + fix do CI Windows vermelho
+
+Contexto: o CI `windows-native-build.yml` estava vermelho há 4 runs — o exe
+compilava (step "Build" verde) e morria no **smoke test** (`Stop-Process:
+Cannot find a process with the process identifier …`). O axiond.exe morria no
+boot porque o workflow linkava `sqlite3.lib` (vcpkg, triplet **dinâmico**) e
+**nunca copiava a `sqlite3.dll`** pra pasta do exe. A mesma causa matava o zip
+pro usuário final (DLL ausente na máquina de quem não tem vcpkg).
+
+| O quê | Detalhe |
+| --- | --- |
+| `.github/workflows/windows-native-build.yml` | **FIX**: `copy %VCPKGDIR%\installed\x64-windows\bin\sqlite3.dll .` no build (checado com `if not exist … exit /b 1`); smoke test agora distingue "morreu no boot (DLL)" de "não respondeu" (`$p.HasExited` antes do health e no `finally`); zip virou **`Axion-Portable-Windows-x64-<sha>.zip`** com TODAS as DLLs + runtime VC (`msvcp140/vcruntime140/vcruntime140_1.dll` do System32) + launchers portáteis — máquina-alvo não precisa de vcpkg nem de VC Redist |
+| `.github/workflows/release.yml` | Job NOVO `portable` (win64, mesma compilação MSVC + smoke) publica `Axion-<tag>-portable-win64.zip` na Release (`continue-on-error`: problema no portátil não segura a release). Job `linux` agora **compila o site e embute `site/` + `axion-portable.sh` no tar.gz** → tar.gz virou portátil de verdade; espelho `Axion-latest-linux-<arch>.tar.gz` no publish (o README apontava pra esse nome e ele não existia) |
+| `axion-windows/axion-portable.ps1` (NOVO) | Launcher portátil: dados em **`.\data`** (nada em %USERPROFILE%/%APPDATA%), 1º run cria usuário `axion` com senha gerada em `data\credenciais.txt` (via `AXION_PASS`, nunca em argv), start/stop/status/open/restart/log/user/model + `-NoAuth`, log real (`-RedirectStandardOutput` → `data\axiond.log`), `AXION_GATEWAY=1` e site em `.\site` |
+| `axion-windows/Axion-Portable.cmd` (NOVO) | Duplo clique → `axion-portable.ps1` |
+| `portable/axion-portable.sh` (NOVO) | Launcher Linux/Termux/macOS pro tar.gz: mesmas regras (data/ local, 1º run, LD_LIBRARY_PATH em `lib/`, `termux-open-url`) |
+| `portable/PORTABLE.md` (NOVO) | Guia da edição portátil: tabela instalado × portátil, quickstart Windows/Linux, layout da pasta, atualização por cima (data/ preservado), troubleshooting |
+| `axion-cpp/axiond.cpp` | VERSION `1.2.1` → `1.3.1` (estava atrás da tag v1.3.0 — o `--version` mentia) |
+| `README.md` | "Começando (Windows)" aponta pro zip portátil da Release (Actions era link morto pro zip renomeado), seção Linux usa `axion-portable.sh`, versão V1.3.1 |
+
+**Não verificado em máquina real** (sem Windows no banco): o zip foi validado no
+CI pelo smoke test gateway (health `os: Windows*`), mas duplo-clique,
+`data\credenciais.txt` e pendrive num Windows de verdade precisam de 1 teste do
+dono. Não mexi no Tauri (`axion-windows-native`) nem no `windows.yml` — ficam
+como estão. O launcher portátil reusa os envs que o axiond já aceita
+(`AXION_DIR`/`AXION_SITE`/`AXION_PORTS`/`AXION_GATEWAY`/`AXION_MODEL`) — zero
+mudança de comportamento no C++ além do VERSION.
+
 ## ⚡ Entrega de 26/dez (v1.2.2): axiond NATIVO no Windows — sem WSL
 
 Contexto do dono: *"PFVR, FAZ O SERVIDOR RODAR NATIVAMENTE NO WINDOWS, EU NÃO

@@ -92,12 +92,22 @@ jobs:
             -Iaxion-cpp -Iaxion-cpp/deps -Iaxion-cpp/litert \
             -Illama.cpp/include -Illama.cpp/ggml/include \
             -Lllama.cpp/build/bin -lllama -lggml -lggml-base -lggml-cpu -lsqlite3 -ldl -lpthread
-      - name: tar.gz (axiond + libs LiteRT/llama + repo)
+      - name: Build do site (out/) — o tar.gz é portátil, site vai embutido
+        run: |
+          cd axion-site
+          npm ci --no-audit --no-fund
+          npx next build
+          test -f out/index.html
+      - name: tar.gz (axiond + libs + SITE + launcher portátil + repo)
         run: |
           mkdir -p dist/Axion-linux/lib
           cp axion-cpp/axiond dist/Axion-linux/
           cp axion-cpp/litert/liblitert-lm.so dist/Axion-linux/lib/
           cp llama.cpp/build/bin/libllama.so* llama.cpp/build/bin/libggml*.so* dist/Axion-linux/lib/ 2>/dev/null || true
+          cp -r axion-site/out dist/Axion-linux/site
+          cp portable/axion-portable.sh dist/Axion-linux/
+          chmod +x dist/Axion-linux/axion-portable.sh dist/Axion-linux/axiond
+          cp portable/PORTABLE.md dist/Axion-linux/
           rsync -a --exclude .git --exclude node_modules --exclude llama.cpp/build \
                 --exclude axion-site/.next --exclude dist ./ dist/Axion-linux/src/
           tar -czf "dist/Axion-${GITHUB_REF_NAME}-linux-${{ matrix.arch }}.tar.gz" -C dist Axion-linux
@@ -150,9 +160,112 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # ---- EDIÇÃO PORTÁTIL (win64): extrair e rodar, sem instalador, dados em .\data ----
+  # Mesma compilação do windows-native-build.yml (axiond.exe MSVC nativo), mas o
+  # zip leva TODAS as DLLs (llama/ggml/sqlite + runtime VC) + site + launchers.
+  # continue-on-error: um problema no portátil NÃO pode segurar a release inteira.
+  portable:
+    name: Portátil win64 (exe + site + launchers)
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: llama.cpp headers (pin do start.sh)
+        shell: cmd
+        run: |
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp llama.cpp
+          git -C llama.cpp fetch --depth 1 origin 9c003a97ab34a69cc49243f9b02014038205ffae
+          git -C llama.cpp checkout 9c003a97ab34a69cc49243f9b02014038205ffae
+      - name: sqlite3 via vcpkg
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install sqlite3 --triplet x64-windows
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg install sqlite3 falhou" }
+      - name: libllama via cmake (MSVC)
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set VSPATH=%%i
+          call "%VSPATH%\VC\Auxiliary\Build\vcvars64.bat"
+          cmake -S llama.cpp -B llama.cpp/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_CURL=OFF
+          cmake --build llama.cpp/build --config Release -j --target llama
+      - name: Build axiond.exe (MSVC) + DLLs do lado do exe
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set VSPATH=%%i
+          call "%VSPATH%\VC\Auxiliary\Build\vcvars64.bat"
+          set VCPKGDIR=%VCPKG_INSTALLATION_ROOT%
+          cl /std:c++17 /EHsc /O2 /utf-8 /W3 /D_CRT_SECURE_NO_WARNINGS /DAXION_LITERT_DYNAMIC=0 ^
+            /I"axion-cpp/deps" /I"llama.cpp/include" /I"llama.cpp/ggml/include" /I"%VCPKGDIR%\installed\x64-windows\include" ^
+            axion-cpp/axiond.cpp ^
+            /link /DEBUG:NONE ws2_32.lib user32.lib advapi32.lib shell32.lib ole32.lib "%VCPKGDIR%\installed\x64-windows\lib\sqlite3.lib" llama.cpp/build/src/Release/llama.lib ^
+            /OUT:axiond.exe
+          copy llama.cpp\build\bin\Release\llama.dll .
+          copy llama.cpp\build\bin\Release\ggml.dll .
+          copy llama.cpp\build\bin\Release\ggml-base.dll .
+          copy llama.cpp\build\bin\Release\ggml-cpu.dll .
+          copy "%VCPKGDIR%\installed\x64-windows\bin\sqlite3.dll" .
+          if not exist axiond.exe exit /b 1
+          if not exist sqlite3.dll exit /b 1
+          axiond.exe --version
+          if errorlevel 1 exit /b 1
+      - name: Smoke test (gateway mode, porta de teste)
+        shell: pwsh
+        run: |
+          $env:AXION_GATEWAY = "1"
+          $env:AXION_PORTS = "3199"
+          $env:AXION_DIR = "$PWD\test-axion"
+          New-Item -ItemType Directory -Force "$PWD\test-axion" | Out-Null
+          $p = Start-Process -FilePath ".\axiond.exe" -PassThru -NoNewWindow
+          Start-Sleep -Seconds 3
+          if ($p.HasExited) {
+            throw "axiond.exe morreu no boot (exit $($p.ExitCode)) — DLL faltando?"
+          }
+          try {
+            $h = Invoke-RestMethod -Uri "http://127.0.0.1:3199/api/health" -TimeoutSec 5
+            Write-Host "health: engine=$($h.engine) os=$($h.os) v=$($h.version)"
+            if ($h.os -notlike "Windows*") { throw "health os deveria ser Windows: $($h.os)" }
+          } finally {
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: axion-site/package-lock.json
+      - name: Build do site (out/)
+        run: |
+          cd axion-site
+          npm ci --no-audit --no-fund
+          npx next build
+          test -f out/index.html
+      - name: ZIP portátil (exe + DLLs + runtime VC + site + launchers)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/Axion | Out-Null
+          Copy-Item axiond.exe dist/Axion/
+          Copy-Item llama.dll,ggml.dll,ggml-base.dll,ggml-cpu.dll,sqlite3.dll dist/Axion/
+          foreach ($d in "msvcp140.dll","vcruntime140.dll","vcruntime140_1.dll") {
+            Copy-Item (Join-Path $env:SystemRoot "System32\$d") dist/Axion/ -ErrorAction SilentlyContinue
+          }
+          Copy-Item -Recurse axion-site/out dist/Axion/site
+          Copy-Item axion-windows/Axion-Portable.cmd dist/Axion/
+          Copy-Item axion-windows/axion-portable.ps1 dist/Axion/
+          Copy-Item axion-windows/Axion.cmd dist/Axion/
+          Copy-Item axion-windows/axion.ps1 dist/Axion/
+          Copy-Item portable/PORTABLE.md dist/Axion/
+          Copy-Item portable/axion-portable.sh dist/Axion/
+          Copy-Item README.md dist/Axion/
+          Compress-Archive -Path dist/Axion -DestinationPath "Axion-${{ github.ref_name }}-portable-win64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Axion-portable-win64
+          path: Axion-*-portable-win64.zip
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
     name: Publicar Release
-    needs: [package, linux, native]
+    needs: [package, linux, native, portable]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -186,7 +299,14 @@ jobs:
             done
           fi
           # espelho com nome estável: releases/latest/download/Axion-latest.zip
+          # (e Axion-latest-linux-<arch>.tar.gz — o README aponta pra esses nomes)
           cp "rel/Axion-zip/Axion-${TAG}.zip" rel/Axion-zip/Axion-latest.zip
+          for arch in x86_64 aarch64; do
+            if [ -f "rel/Axion-linux-${arch}/Axion-${TAG}-linux-${arch}.tar.gz" ]; then
+              cp "rel/Axion-linux-${arch}/Axion-${TAG}-linux-${arch}.tar.gz" \
+                 "rel/Axion-linux-${arch}/Axion-latest-linux-${arch}.tar.gz"
+            fi
+          done
           find rel -type f
       - name: Copilot disponível?
         id: cop
@@ -227,3 +347,4 @@ jobs:
             rel/Axion-linux-aarch64/*
             rel/native-win64/*
             rel/native-win32/*
+            rel/Axion-portable-win64/*

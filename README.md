@@ -9,7 +9,7 @@
 
 > 🪼 **Experimente AGORA, sem instalar nada:** o [**Playground web**](https://suxd-dev.github.io/Axion/playground/) — o visual completo do Axion rodando no navegador. Modo **Demo** responde sozinho (nada sai do seu navegador); modo **Sua chave** conecta uma API key OpenAI-compatible (OpenRouter, Groq, OpenAI, Gemini…) que fica só no seu navegador.
 
-- **Versão atual: V1.3** — push de tag `v*` publica a Release sozinho: ZIP do Termux + tar.gz Linux + axiond.exe Windows + README da release.
+- **Versão atual: V1.3.1** — push de tag `v*` publica a Release sozinho: ZIP do Termux + tar.gz Linux portátil (com site embutido) + **zip portátil Windows** + installers + README da release.
 - TikTok: [[suxd@sm-a576b]](https://www.tiktok.com/@a57_user.suxd) · GitHub: [SuXD-Dev](https://github.com/SuXD-Dev)
 
 ---
@@ -30,6 +30,7 @@
 ## Destaques
 
 - **🪼 Playground público (v1.3.3)** — [suxd-dev.github.io/Axion/playground](https://suxd-dev.github.io/Axion/playground/): o site todo no GitHub Pages, sem conta e sem servidor. Demo com respostas gravadas sobre o projeto + BYOK (sua API key OpenAI-compatible, streaming SSE direto do navegador pra o provedor). Na home do Pages, o portão de login vira um cartão "prévia web" que leva pro Playground.
+- **Edição Portátil (v1.3.1)** — o Axion inteiro numa pasta que roda de qualquer lugar: extrair → dois cliques em `Axion-Portable.cmd` → navegador. Sem instalador, sem WSL, sem `%APPDATA%`: usuários, memórias e conversas ficam em `data/` e **viajam com a pasta** (pendrive incluído). Windows x64 (axiond.exe + todas as DLLs + runtime VC + site pré-compilado) e Linux x86_64/aarch64 (tar.gz com site embutido + `axion-portable.sh`). Guia: [`portable/PORTABLE.md`](portable/PORTABLE.md).
 - **Kurage (v1.3)** — oceano de águas-vivas em ASCII glifo a glifo (canvas 2D) como fundo vivo: pulso de nado, raio ao clicar, o mar acorda no modo Work e vira quadro estático no modo calmo.
 - **"Escrevendo…" vivo** — lápis que desenha enquanto a IA pensa; **RevealText**: cada palavra nasce borrada, desce e fica nítida.
 - **Raciocínio Low/Medium/High** — seletor no composer (a temperatura foi pro avançado); o `effort` viaja traduzido por provedor.
@@ -89,15 +90,15 @@ bash start.sh                     # deps + build + modelo + site + sobe
 bash start.sh --add-user SEU-NOME
 ```
 
-Ou o pacote pré-compilado da Release (axiond + libllama + liblitert-lm prontos, sem compilar nada):
+Ou o pacote pré-compilado da Release (axiond + libllama + liblitert-lm + **site
+pré-compilado** prontos, sem compilar nada — portátil, nada no home):
 
 ```bash
 curl -fsSL -o axion.tar.gz \
   https://github.com/SuXD-Dev/Axion/releases/latest/download/Axion-latest-linux-x86_64.tar.gz
 # (ARM64: troque x86_64 por aarch64)
 mkdir axion && tar xzf axion.tar.gz -C axion && cd axion
-export LD_LIBRARY_PATH="$PWD/lib:$LD_LIBRARY_PATH"
-./axiond --axion-dir ~/Axion --site src/axion-site/out
+bash axion-portable.sh            # sobe com dados em ./data e abre o navegador
 ```
 
 ## Começando (Windows — nativo, SEM WSL)
@@ -105,28 +106,33 @@ export LD_LIBRARY_PATH="$PWD/lib:$LD_LIBRARY_PATH"
 > **Não precisa de WSL, Hyper-V nem Linux.** O `axiond` é um `.exe` de verdade,
 > compilado direto no MSVC. (Tem WSL e prefere? O fluxo Linux acima funciona.)
 
-1. Baixe o artefato **Axion-Windows-Native** na página de
+1. Baixe o **`Axion-<tag>-portable-win64.zip`** na
+   [Release](https://github.com/SuXD-Dev/Axion/releases/latest) — ou o artefato
+   **Axion-Portable-Windows-x64** nas
    [Actions](https://github.com/SuXD-Dev/Axion/actions/workflows/windows-native-build.yml)
-   (ou monte da Release quando houver asset) e extraia o ZIP.
+   (builds de dev, validade de 90 dias) — e extraia o ZIP.
 2. PowerShell na pasta extraída:
 
 ```powershell
-.\axion.ps1 user seu-nome     # cria seu acesso (senha pedida, sem eco)
-.\axion.ps1 start             # sobe o servidor
-.\axion.ps1 open              # abre no Edge em modo app
+.\axion-portable.ps1 user seu-nome   # cria seu acesso (senha pedida, sem eco)
+.\axion-portable.ps1 start           # sobe o servidor (dados em .\data)
+.\axion-portable.ps1 open            # abre no Edge em modo app
 ```
 
-Ou só **dois cliques no `Axion.cmd`**.
+Ou só **dois cliques no `Axion-Portable.cmd`** — no primeiro run ele cria o
+usuário, guarda a senha em `data\credenciais.txt` e já abre o navegador.
 
 - **Modo gateway (padrão)**: sem modelo local — o chat roteia pros provedores que
   você cadastra com chave no site (**Provedores**: Gemini, OpenRouter, Z.AI…).
   A rede usa o `curl.exe` que já vem no Windows 10+.
 - **Modelo local (opcional)**: baixe um `.gguf` e
-  `.\axion.ps1 model C:\modelos\seu.gguf` — precisa das `llama.dll`/`ggml*.dll`
-  oficiais do [llama.cpp](https://github.com/ggml-org/llama.cpp) (build Windows)
-  na pasta do exe.
+  `.\axion-portable.ps1 model C:\modelos\seu.gguf` — as `llama.dll`/`ggml*.dll`
+  **já vêm no zip** (e um `.gguf` em `data\models\` é detectado sozinho).
 - `/term` abre um **PowerShell de verdade** no navegador (ConPTY + xterm.js).
-- Detalhes e tabela de diferenças: [`axion-windows/README.md`](axion-windows/README.md).
+- Instaladores (`setup.exe`/`.msi`, app Tauri com Mica) seguem na Release — mas
+  se você quer **pendrive e dados que viajam com a pasta**, use o portátil.
+- Detalhes e tabela de diferenças: [`axion-windows/README.md`](axion-windows/README.md) ·
+  guia completo: [`portable/PORTABLE.md`](portable/PORTABLE.md).
 
 ## AxionCode CLI
 
@@ -185,6 +191,7 @@ axion/skills/           # skills SKILL.md (padrão OpenCode) — carregam via pr
 axion/mcp.example.json  # exemplo de servidores MCP stdio (~/Axion/mcp.json é a config real)
 axion-code/             # AxionCode CLI (universal)
 axion-windows/          # Axion for Windows NATIVO (axion.ps1 + Axion.cmd — sem WSL)
+portable/               # edição PORTÁTIL (PORTABLE.md + launcher Linux/Termux)
 axion-windows-native/   # app Tauri 2 (janela dedicada Mica/Acrylic, Win64/Win32)
 scripts/                # fetch_deps.sh, fetch_fonts.sh, release_body.sh
 .github/                # workflows (release, windows) + release-notes-style.md
