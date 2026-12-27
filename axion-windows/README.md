@@ -6,7 +6,19 @@ sem WSL, sem Linux invisível: Winsock2 pros sockets, ConPTY pro terminal web,
 
 ## Como pegar
 
-Baixe o artefato **Axion-Windows-Native** em
+**Jeito fácil — [Edição Portátil](https://github.com/SuXD-Dev/Axion/releases/latest):**
+baixe `Axion-<tag>-portable-win64.zip` da release, extraia e dois cliques em
+`Axion-Portable.cmd`. O zip já vem com `axiond.exe` + TODAS as DLLs (llama,
+sqlite3, runtime VC) + site pré-compilado + launcher — a máquina não precisa
+de nada instalado, e os dados ficam na pasta (`.\data`): pendrive-friendly.
+Guia completo: [`portable/PORTABLE.md`](../portable/PORTABLE.md).
+
+**Installer nativo (app gravado, Tauri 2 com Mica/Acrylic e tray):** na mesma
+[release](https://github.com/SuXD-Dev/Axion/releases/latest), pegue
+`Axion-<tag>-win64-*x64-setup.exe` (64 bits) ou `Axion-<tag>-win32-*x86-setup.exe`
+(32 bits) — ou a versão `.msi` de cada.
+
+**Do fonte (desenvolvimento):** o ZIP do artefato **Axion-Windows-Native** em
 `github.com/SuXD-Dev/Axion/actions` (workflow "Windows native build"), extraia
 o ZIP e pronto. Conteúdo:
 
