@@ -1,0 +1,69 @@
+# GitHub Pages do Axion — a prévia pública em https://suxd-dev.github.io/Axion/
+#
+# O site (axion-site) já é exportação estática (output: "export"), então o Pages
+# serve ele direto, sem Node. O NEXT_PUBLIC_BASE_PATH="/Axion" liga o basePath do
+# Next (o Pages publica projetos em subcaminho) e o trailingSlash em true pra
+# casar com o servidor do Pages (diretório → index.html).
+#
+# Dispara em push na main quando o site muda — ou manual (workflow_dispatch).
+name: pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "axion-site/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: axion-site/package-lock.json
+
+      - name: Instalar dependências
+        working-directory: axion-site
+        run: npm ci
+
+      - name: Build estático (basePath /Axion)
+        working-directory: axion-site
+        run: npm run build
+        env:
+          NEXT_PUBLIC_BASE_PATH: /Axion
+
+      # o Pages não precisa do Jekyll — mas o .nojekyll garante que a pasta
+      # _next/ (começa com _ ) nunca passe por processamento Jekyll
+      - name: .nojekyll
+        run: echo > axion-site/out/.nojekyll
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: axion-site/out
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
