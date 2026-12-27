@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1080, height=1920" />
+    <script src="./assets/gsap.min.js"></script>
+    <style>
+      :root {
+        --ground: #070b1e;
+        --ink: #eaf4ff;
+        --aqua: #7ec8ff;
+        --cyan: #4fc3f7;
+        --green: #6ee7a0;
+        --glass: rgba(126, 200, 255, 0.07);
+        --glass-line: rgba(126, 200, 255, 0.26);
+        --font-display: "DejaVu Sans", sans-serif;
+        --font-mono: "DejaVu Sans Mono", monospace;
+      }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body {
+        width: 1080px; height: 1920px; overflow: hidden;
+        background: var(--ground); font-family: var(--font-display);
+      }
+      #axion-tiktok {
+        position: relative; width: 1080px; height: 1920px;
+        background: linear-gradient(180deg, #05081a 0%, #0a1330 45%, #0e2a4d 100%);
+      }
+      /* glows de fundo (mar Kurage) — sangram de propósito */
+      .glow { position: absolute; border-radius: 50%; filter: blur(90px); }
+      /* clip NÃO é full-frame: cada elemento se posiciona */
+      .clip { position: absolute; }
+
+      /* legenda centralizada (caixa enxuta, longe das bordas) */
+      .cap {
+        left: 110px; right: 110px; text-align: center;
+        font-weight: bold; color: var(--ink);
+      }
+
+      /* ---- cena 1: gancho ---- */
+      #s1-hook { top: 230px; font-size: 42px; color: #9fc6e8; font-weight: normal; }
+      #s1-atom { left: 220px; top: 400px; width: 640px; height: 640px; opacity: 0; }
+      #s1-title { top: 1070px; font-size: 150px; font-weight: bold; letter-spacing: 0.04em; color: var(--ink); }
+      #s1-sub { top: 1240px; font-size: 48px; color: var(--aqua); font-weight: normal; opacity: 0; }
+      #s1-badge { top: 290px; left: 0; right: 0; text-align: center; }
+      #s1-badge span {
+        display: inline-block; font-family: var(--font-mono); font-size: 38px;
+        color: #05081a; background: var(--cyan); border-radius: 18px; padding: 20px 44px;
+        white-space: nowrap; opacity: 0;
+      }
+
+      /* ---- cartão de vidro ---- */
+      .card {
+        position: absolute; left: 120px; right: 120px;
+        background: var(--glass); border: 2px solid var(--glass-line);
+        border-radius: 44px; backdrop-filter: blur(6px);
+      }
+      .bar-dots { display: flex; gap: 16px; padding: 34px 40px 0 40px; }
+      .bar-dots span { width: 24px; height: 24px; border-radius: 50%; background: rgba(126,200,255,0.35); }
+      .bar-url {
+        margin: 26px 40px 0 40px; height: 84px; border-radius: 22px;
+        background: rgba(5, 8, 26, 0.6); border: 2px solid rgba(126,200,255,0.16);
+        display: flex; align-items: center; padding: 0 30px;
+        font-family: var(--font-mono); font-size: 28px; color: #a8d4f5;
+        white-space: nowrap;
+      }
+
+      /* ---- cena 2: terminal ---- */
+      #s2-card { top: 520px; height: 700px; opacity: 0; }
+      #s2-head { display: flex; gap: 16px; padding: 30px 40px 0 40px; align-items: center; }
+      #s2-head span { width: 24px; height: 24px; border-radius: 50%; background: rgba(126,200,255,0.35); }
+      #s2-head em { font-style: normal; margin-left: 18px; font-family: var(--font-mono); font-size: 28px; color: #7fa8cc; }
+      #s2-term { font-family: var(--font-mono); font-size: 32px; line-height: 1.85; padding: 40px 44px; color: #cfe8ff; }
+      #s2-cmd { color: var(--green); }
+      #s2-cursor { display: inline-block; width: 20px; height: 38px; background: var(--cyan); vertical-align: -7px; }
+      #s2-log1, #s2-log2, #s2-log3, #s2-ok { opacity: 0; white-space: pre-wrap; }
+      #s2-ok { color: var(--green); font-weight: bold; }
+      #s2-cap { top: 1250px; font-size: 50px; opacity: 0; }
+
+      /* ---- cena 3: playground ---- */
+      #s3-card { top: 440px; height: 740px; opacity: 0; }
+      #s3-chat { padding: 36px 40px; display: flex; flex-direction: column; gap: 30px; }
+      .bubble { max-width: 660px; border-radius: 30px; padding: 28px 34px; font-size: 36px; line-height: 1.45; }
+      #s3-user { align-self: flex-end; background: var(--cyan); color: #05081a; font-weight: bold; opacity: 0; }
+      #s3-bot {
+        align-self: flex-start; background: rgba(126,200,255,0.10);
+        border: 2px solid rgba(126,200,255,0.20); color: #d8ecff; opacity: 0;
+      }
+      #s3-dots { display: flex; gap: 14px; padding: 6px 4px; }
+      #s3-dots span { width: 18px; height: 18px; border-radius: 50%; background: var(--aqua); }
+      #s3-chip {
+        margin: 8px 40px; align-self: flex-start; font-family: var(--font-mono);
+        font-size: 28px; color: var(--green); border: 2px solid rgba(110,231,160,0.4);
+        border-radius: 16px; padding: 14px 24px; opacity: 0; white-space: nowrap;
+      }
+      #s3-cap { top: 1200px; font-size: 50px; opacity: 0; }
+
+      /* ---- cena 4: portátil ---- */
+      #s4-cap { top: 300px; font-size: 44px; opacity: 0; }
+      #s4-zip { top: 420px; height: 280px; text-align: center; opacity: 0; }
+      #s4-zip .fname { font-family: var(--font-mono); font-size: 36px; color: var(--ink); padding-top: 50px; }
+      #s4-zip .sub { font-size: 28px; color: #8fb6d8; padding-top: 20px; line-height: 1.4; }
+      #s4-prog { top: 770px; height: 180px; padding: 38px 56px; opacity: 0; }
+      #s4-prog .lbl { font-size: 30px; color: #a8d4f5; }
+      #s4-track { margin-top: 26px; height: 36px; border-radius: 18px; background: rgba(126,200,255,0.12); overflow: hidden; }
+      #s4-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--cyan), var(--aqua)); }
+      #s4-folder { top: 1020px; height: 330px; font-family: var(--font-mono); font-size: 32px; color: #d8ecff; padding: 40px 52px; opacity: 0; }
+      #s4-folder div { opacity: 0; padding: 10px 0; white-space: nowrap; }
+      #s4-cmdf { color: var(--green); font-weight: bold; }
+
+      /* ---- cena 5: CTA ---- */
+      #s5-atom { left: 330px; top: 380px; width: 420px; height: 420px; opacity: 0; }
+      #s5-title { top: 830px; font-size: 120px; font-weight: bold; color: var(--ink); }
+      #s5-line { top: 990px; font-size: 50px; color: var(--cyan); opacity: 0; }
+      #s5-link1, #s5-link2 {
+        left: 50%; transform: translateX(-50%); font-family: var(--font-mono);
+        font-size: 36px; color: var(--aqua); background: var(--glass);
+        border: 2px solid var(--glass-line); border-radius: 20px; padding: 24px 30px;
+        white-space: nowrap; opacity: 0;
+      }
+      #s5-link1 { top: 1090px; }
+      #s5-link2 { top: 1190px; }
+
+      /* progresso do vídeo (decorativo) */
+      #prog {
+        position: absolute; bottom: 0; left: 0; height: 12px; width: 0%;
+        background: linear-gradient(90deg, #4fc3f7, #7ec8ff); z-index: 50;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="axion-tiktok"
+      data-composition-id="axion-tiktok"
+      data-start="0"
+      data-duration="30"
+      data-width="1080"
+      data-height="1920"
+      data-fps="30"
+    >
+      <!-- fundo sempre visível -->
+      <div class="glow" data-layout-allow-safe-zone data-layout-allow-overflow style="left:-160px; top:220px; width:520px; height:520px; background:#12335e;"></div>
+      <div class="glow" data-layout-allow-safe-zone data-layout-allow-overflow style="right:-180px; top:900px; width:560px; height:560px; background:#0e3d5c;"></div>
+      <div class="glow" data-layout-allow-safe-zone data-layout-allow-overflow style="left:60px; top:1480px; width:480px; height:480px; background:#0d2f55;"></div>
+
+      <!-- ÁTOMO SVG cena 1 -->
+      <svg id="s1-atom" class="clip" data-start="0" data-duration="3.2" data-track-index="0" viewBox="0 0 400 400">
+        <g id="s1-o1"><ellipse cx="200" cy="200" rx="175" ry="68" fill="none" stroke="#7ec8ff" stroke-width="5" opacity="0.85"/></g>
+        <g id="s1-o2"><ellipse cx="200" cy="200" rx="175" ry="68" fill="none" stroke="#7ec8ff" stroke-width="5" opacity="0.6"/></g>
+        <g id="s1-o3"><ellipse cx="200" cy="200" rx="175" ry="68" fill="none" stroke="#7ec8ff" stroke-width="5" opacity="0.45"/></g>
+        <circle cx="200" cy="200" r="34" fill="#bfe6ff"/>
+        <circle cx="200" cy="200" r="18" fill="#f2faff"/>
+        <circle id="s1-e1" cx="375" cy="200" r="14" fill="#eaf7ff"/>
+        <circle id="s1-e2" cx="200" cy="132" r="14" fill="#eaf7ff"/>
+      </svg>
+
+      <!-- CENA 1 · gancho (0–3.2s) — título e badge visíveis no frame 0 (thumbnail) -->
+      <div id="s1-hook" class="clip cap" data-start="0" data-duration="3.2" data-track-index="0">IA rodando no SEU celular, sem nuvem</div>
+      <h1 id="s1-title" class="clip cap" data-start="0" data-duration="3.2" data-track-index="0">AXION</h1>
+      <div id="s1-sub" class="clip cap" data-start="0" data-duration="3.2" data-track-index="0">C++17 + llama.cpp · um binário só</div>
+      <div id="s1-badge" class="clip" data-start="0" data-duration="3.2" data-track-index="0"><span>v1.3.1 · EDIÇÃO PORTÁTIL</span></div>
+
+      <!-- CENA 2 · Termux (3.2–10s) -->
+      <div id="s2-card" class="card clip" data-start="3.2" data-duration="6.8" data-track-index="1">
+        <div id="s2-head"><span></span><span></span><span></span><em>Termux · Galaxy A57 5G</em></div>
+        <div id="s2-term">
+          <div id="s2-prompt-line"><span style="color:#7fa8cc">~ $</span> <span id="s2-cmd"></span><span id="s2-cursor"></span></div>
+          <div id="s2-log1">[axiond] compilando daemon C++17…</div>
+          <div id="s2-log2">[llama.cpp] modelo carregado · 4.3 GB</div>
+          <div id="s2-log3">[site] Next.js servido no :3000</div>
+          <div id="s2-ok">✓ NO AR — localhost:3000</div>
+        </div>
+      </div>
+      <div id="s2-cap" class="clip cap" data-start="3.2" data-duration="6.8" data-track-index="1">um comando. tudo sobe.</div>
+
+      <!-- CENA 3 · Playground (10–17s) -->
+      <div id="s3-card" class="card clip" data-start="10" data-duration="7" data-track-index="2">
+        <div class="bar-dots"><span></span><span></span><span></span></div>
+        <div class="bar-url">https://suxd-dev.github.io/Axion/playground</div>
+        <div id="s3-chat">
+          <div class="bubble" id="s3-user">roda no meu A57?</div>
+          <div class="bubble" id="s3-bot">
+            <div id="s3-dots"><span></span><span></span><span></span></div>
+            <div id="s3-answer"></div>
+          </div>
+        </div>
+        <div id="s3-chip">demo: nada sai do navegador</div>
+      </div>
+      <div id="s3-cap" class="clip cap" data-start="10" data-duration="7" data-track-index="2">testa AGORA, sem instalar nada</div>
+
+      <!-- CENA 4 · Portátil (17–25s) -->
+      <div id="s4-cap" class="clip cap" data-start="17" data-duration="8" data-track-index="3">extraiu → 2 cliques → navegador abre</div>
+      <div id="s4-zip" class="card clip" data-start="17" data-duration="8" data-track-index="3">
+        <div class="fname">Axion-v1.3.1-portable-win64.zip</div>
+        <div class="sub">axiond.exe + DLLs + site<br/>a máquina não precisa de nada</div>
+      </div>
+      <div id="s4-prog" class="card clip" data-start="17" data-duration="8" data-track-index="3">
+        <div class="lbl">extraindo…</div>
+        <div id="s4-track"><div id="s4-fill"></div></div>
+      </div>
+      <div id="s4-folder" class="card clip" data-start="17" data-duration="8" data-track-index="3">
+        <div id="s4-cmdf">▶ Axion-Portable.cmd</div>
+        <div>  axiond.exe</div>
+        <div>  data\ · memórias e chats</div>
+      </div>
+
+      <!-- CENA 5 · CTA (25–30s) -->
+      <svg id="s5-atom" class="clip" data-start="25" data-duration="5" data-track-index="4" viewBox="0 0 400 400">
+        <g id="s5-o1"><ellipse cx="200" cy="200" rx="175" ry="68" fill="none" stroke="#7ec8ff" stroke-width="6" opacity="0.9"/></g>
+        <g id="s5-o2"><ellipse cx="200" cy="200" rx="175" ry="68" fill="none" stroke="#7ec8ff" stroke-width="6" opacity="0.65"/></g>
+        <g id="s5-o3"><ellipse cx="200" cy="200" rx="175" ry="68" fill="none" stroke="#7ec8ff" stroke-width="6" opacity="0.5"/></g>
+        <circle cx="200" cy="200" r="34" fill="#bfe6ff"/>
+        <circle cx="200" cy="200" r="18" fill="#f2faff"/>
+        <circle id="s5-e1" cx="375" cy="200" r="14" fill="#eaf7ff"/>
+        <circle id="s5-e2" cx="200" cy="132" r="14" fill="#eaf7ff"/>
+      </svg>
+      <h1 id="s5-title" class="clip cap" data-start="25" data-duration="5" data-track-index="4">AXION</h1>
+      <div id="s5-line" class="clip cap" data-start="25" data-duration="5" data-track-index="4">deixa uma ★ pra acompanhar</div>
+      <div id="s5-link1" class="clip" data-start="25" data-duration="5" data-track-index="4">github.com/SuXD-Dev/Axion</div>
+      <div id="s5-link2" class="clip" data-start="25" data-duration="5" data-track-index="4">suxd-dev.github.io/Axion/playground</div>
+
+      <div id="prog" data-layout-allow-safe-zone></div>
+    </div>
+
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+
+      /* texto digitado — determinístico (tween de objeto + onUpdate) */
+      function type(el, text, from, dur) {
+        const obj = { len: 0 };
+        tl.to(obj, {
+          len: text.length, duration: dur, ease: "none",
+          onUpdate: function () { el.textContent = text.slice(0, Math.round(obj.len)); },
+        }, from);
+        tl.set(el, { textContent: text }, from + dur);
+      }
+
+      /* progresso do vídeo */
+      tl.to("#prog", { width: "100%", duration: 30, ease: "none" }, 0);
+
+      /* ===== CENA 1 (0–3.2): gancho — título/badge/hook já visíveis no frame 0 ===== */
+      tl.fromTo("#s1-atom", { opacity: 0, scale: 0.85, transformOrigin: "50% 50%" }, { opacity: 1, scale: 1, duration: 0.6, ease: "power3.out" }, 0.1);
+      tl.fromTo("#s1-sub",  { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.5, ease: "power3.out" }, 0.5);
+      tl.fromTo("#s1-badge span", { opacity: 0, scale: 0.7, transformOrigin: "50% 50%" }, { opacity: 1, scale: 1, duration: 0.45, ease: "back.out(2)" }, 0.9);
+      tl.to("#s1-o1", { rotation: 100, duration: 3.2, ease: "none", svgOrigin: "200 200" }, 0);
+      tl.to("#s1-o2", { rotation: -80, duration: 3.2, ease: "none", svgOrigin: "200 200" }, 0);
+      tl.to("#s1-o3", { rotation: 70, duration: 3.2, ease: "none", svgOrigin: "200 200" }, 0);
+      tl.to("#s1-e1", { cx: 25, duration: 1.6, ease: "none" }, 0);
+      tl.to("#s1-e2", { cy: 268, duration: 1.6, ease: "none" }, 1.6);
+      tl.to(["#s1-hook", "#s1-atom", "#s1-title", "#s1-sub", "#s1-badge"], { opacity: 0, duration: 0.35, ease: "power1.in" }, 2.85);
+
+      /* ===== CENA 2 (3.2–10): terminal ===== */
+      tl.fromTo("#s2-card", { opacity: 0, y: 80 }, { opacity: 1, y: 0, duration: 0.5, ease: "power3.out" }, 3.3);
+      tl.fromTo("#s2-cap",  { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.5, ease: "power2.out" }, 3.6);
+      type(document.getElementById("s2-cmd"), "bash COLD.sh --run", 3.9, 1.15);
+      tl.to("#s2-cursor", { opacity: 0, duration: 0.3, repeat: 15, yoyo: true, ease: "none" }, 3.9);
+      tl.set("#s2-cmd", { textContent: "bash COLD.sh --run" }, 5.05);
+      tl.set("#s2-log1", { opacity: 1 }, 5.25);
+      tl.set("#s2-log2", { opacity: 1 }, 6.05);
+      tl.set("#s2-log3", { opacity: 1 }, 6.85);
+      tl.set("#s2-ok",   { opacity: 1 }, 7.7);
+      tl.to(["#s2-card", "#s2-cap"], { opacity: 0, duration: 0.35, ease: "power1.in" }, 9.6);
+
+      /* ===== CENA 3 (10–17): playground ===== */
+      tl.fromTo("#s3-card", { opacity: 0, y: 80 }, { opacity: 1, y: 0, duration: 0.5, ease: "power3.out" }, 10.1);
+      tl.fromTo("#s3-cap",  { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.5, ease: "power2.out" }, 10.4);
+      tl.fromTo("#s3-user", { opacity: 0, x: 60 }, { opacity: 1, x: 0, duration: 0.45, ease: "power3.out" }, 10.7);
+      tl.to("#s3-bot", { opacity: 1, duration: 0.3 }, 11.2);
+      tl.fromTo("#s3-dots span", { opacity: 0.25 }, { opacity: 1, duration: 0.35, stagger: 0.2, repeat: 2, yoyo: true, ease: "none" }, 11.3);
+      tl.to("#s3-dots", { opacity: 0, duration: 0.01 }, 13.0);
+      type(document.getElementById("s3-answer"), "roda! axiond + llama.cpp no Termux — nada sai do navegador", 11.5, 1.5);
+      tl.set("#s3-answer", { textContent: "roda! axiond + llama.cpp no Termux — nada sai do navegador" }, 13.0);
+      tl.fromTo("#s3-chip", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.4, ease: "power2.out" }, 14.5);
+      tl.to(["#s3-card", "#s3-cap"], { opacity: 0, duration: 0.35, ease: "power1.in" }, 16.6);
+
+      /* ===== CENA 4 (17–25): portátil ===== */
+      tl.fromTo("#s4-cap", { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.5, ease: "power2.out" }, 17.15);
+      tl.fromTo("#s4-zip", { opacity: 0, y: 70 }, { opacity: 1, y: 0, duration: 0.5, ease: "power3.out" }, 17.4);
+      tl.fromTo("#s4-prog", { opacity: 0, y: 70 }, { opacity: 1, y: 0, duration: 0.5, ease: "power3.out" }, 17.65);
+      tl.fromTo("#s4-folder", { opacity: 0, y: 70 }, { opacity: 1, y: 0, duration: 0.5, ease: "power3.out" }, 17.9);
+      tl.to("#s4-fill", { width: "100%", duration: 1.7, ease: "power1.inOut" }, 18.5);
+      tl.set("#s4-folder div:nth-child(1)", { opacity: 1 }, 20.5);
+      tl.set("#s4-folder div:nth-child(2)", { opacity: 1 }, 20.9);
+      tl.set("#s4-folder div:nth-child(3)", { opacity: 1 }, 21.3);
+      tl.to("#s4-cmdf", { scale: 1.08, transformOrigin: "0% 50%", duration: 0.22, repeat: 3, yoyo: true, ease: "power1.inOut" }, 21.9);
+      tl.to(["#s4-zip", "#s4-prog", "#s4-folder", "#s4-cap"], { opacity: 0, duration: 0.35, ease: "power1.in" }, 24.6);
+
+      /* ===== CENA 5 (25–30): CTA ===== */
+      tl.fromTo("#s5-atom",  { opacity: 0, scale: 0.85, transformOrigin: "50% 50%" }, { opacity: 1, scale: 1, duration: 0.6, ease: "power3.out" }, 25.1);
+      tl.fromTo("#s5-line",  { opacity: 0, scale: 0.7, transformOrigin: "50% 50%" }, { opacity: 1, scale: 1, duration: 0.45, ease: "back.out(2.2)" }, 25.8);
+      tl.fromTo("#s5-link1", { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.4, ease: "power2.out" }, 26.4);
+      tl.fromTo("#s5-link2", { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.4, ease: "power2.out" }, 26.9);
+      tl.to("#s5-o1", { rotation: 60, duration: 5, ease: "none", svgOrigin: "200 200" }, 25);
+      tl.to("#s5-o2", { rotation: -50, duration: 5, ease: "none", svgOrigin: "200 200" }, 25);
+      tl.to("#s5-o3", { rotation: 45, duration: 5, ease: "none", svgOrigin: "200 200" }, 25);
+      tl.to("#s5-e1", { cx: 25, duration: 2.5, ease: "none" }, 25);
+      tl.to("#s5-e2", { cy: 268, duration: 2.5, ease: "none" }, 27.5);
+
+      window.__timelines["axion-tiktok"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>
