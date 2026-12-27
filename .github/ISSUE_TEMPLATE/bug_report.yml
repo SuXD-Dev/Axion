@@ -1,0 +1,46 @@
+name: "🐞 Bug"
+description: "Algo quebrou no Termux, Windows, Linux ou no Playground"
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: plataforma
+    attributes:
+      label: "Plataforma"
+      options:
+        - "Termux (Android)"
+        - "Windows nativo (installer .exe/.msi)"
+        - "Windows (Edição Portátil — zip)"
+        - "Linux (tar.gz portátil)"
+        - "Playground (suxd-dev.github.io/Axion/playground)"
+        - "AxionCode CLI"
+        - "Outro"
+    validations:
+      required: true
+  - type: input
+    id: versao
+    attributes:
+      label: "Versão"
+      description: "Saída de `axiond --version` (ou a tag da release que você baixou)"
+      placeholder: "ex.: v1.3.1"
+    validations:
+      required: true
+  - type: textarea
+    id: o-que-aconteceu
+    attributes:
+      label: "O que aconteceu?"
+      description: "Passos pra reproduzir + o que você esperava"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: "Logs / terminal"
+      description: "Cole a saída relevante do Termux/PowerShell (use um bloco de código ```)"
+      render: shell
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: "Antes de abrir"
+      options:
+        - label: "Procurei por issues parecidas e nas [Q&A](https://github.com/SuXD-Dev/Axion/discussions/categories/q-a)"
+          required: true

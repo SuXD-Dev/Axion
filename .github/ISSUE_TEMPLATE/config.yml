@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 🪼 Q&A (suporte)
+    url: https://github.com/SuXD-Dev/Axion/discussions/categories/q-a
+    about: Travou em algo (Termux, porta ocupada, modelo não carrega)? Pergunta lá — bugs confirmados viram issue aqui.
+  - name: 💡 Ideias
+    url: https://github.com/SuXD-Dev/Axion/discussions/categories/ideas
+    about: Feature que você queria ver no Axion.
+  - name: 🎨 Show and tell
+    url: https://github.com/SuXD-Dev/Axion/discussions/categories/show-and-tell
+    about: Rodou no seu aparelho? Mostra o print!
