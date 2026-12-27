@@ -1016,3 +1016,18 @@ html[data-vt]::view-transition-new(root) { animation: ax-theme-reveal 0.56s cubi
 
 /* chips antigos do hero viram pills mono — mesmo comportamento, cara Kurage */
 .greet-chip { font-family: var(--font-mono); }
+
+/* ---- Playground (/playground — página pública, GitHub Pages) ---- */
+.chip-suggest { padding: 7px 14px; border-radius: 999px; font-size: 13px; font-weight: 600; color: var(--c-text2); border: 1px solid var(--line2); background: color-mix(in srgb, var(--c-surface) 62%, transparent); cursor: pointer; transition: color .18s ease, border-color .18s ease, transform .12s ease; }
+.chip-suggest:hover { color: var(--c-text); border-color: color-mix(in srgb, var(--c-primary) 42%, transparent); }
+.chip-suggest:active { transform: scale(0.96); }
+
+.composer-row { display: flex; align-items: flex-end; gap: 8px; padding: 10px 12px; border-radius: 18px; border: 1px solid var(--line2); background: color-mix(in srgb, var(--c-surface) 72%, transparent); transition: border-color .2s ease, box-shadow .2s ease; }
+.composer-row:focus-within { border-color: var(--c-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c-primary) 22%, transparent); }
+.composer-ta { flex: 1; resize: none; border: 0; background: transparent; color: var(--c-text); font: inherit; font-size: 15.5px; line-height: 1.5; max-height: 132px; outline: none; }
+.composer-ta::placeholder { color: var(--c-text3); }
+.composer-row .icon-btn.send { height: 40px; width: 40px; border-radius: 14px; flex: none; }
+.composer-row .icon-btn.send[disabled] { opacity: .4; cursor: default; }
+
+.key-dot { position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--c-danger); box-shadow: 0 0 6px var(--c-danger); }
+.pill-on { color: var(--c-on-primary); background: var(--c-primary); border-color: transparent; }
