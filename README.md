@@ -3,10 +3,13 @@
 [![Release](https://img.shields.io/github/v/release/SuXD-Dev/Axion?label=release)](https://github.com/SuXD-Dev/Axion/releases/latest)
 [![CI de Release](https://img.shields.io/github/actions/workflow/status/SuXD-Dev/Axion/release.yml?label=release%20CI)](https://github.com/SuXD-Dev/Axion/actions/workflows/release.yml)
 [![Windows nativo](https://img.shields.io/github/actions/workflow/status/SuXD-Dev/Axion/windows-native-build.yml?label=windows%20exe)](https://github.com/SuXD-Dev/Axion/actions/workflows/windows-native-build.yml)
+[![Playground no ar](https://img.shields.io/website?url=https%3A%2F%2Fsuxd-dev.github.io%2FAxion%2Fplayground%2F&label=playground)](https://suxd-dev.github.io/Axion/playground/)
 
 **Sua IA pessoal rodando no seu próprio aparelho.** Sem nuvem de terceiros, sem assinatura: um binário C++17 (`axiond`) com llama.cpp embutido que serve um site Next.js e uma API no mesmo origin — projetado e testado num Samsung Galaxy A57 5G via Termux, e agora **nativo também no Windows 10/11 (sem WSL)**.
 
-- **Versão atual: V1.2.1** — push de tag `v*` publica a Release sozinho: ZIP do Termux + tar.gz Linux + axiond.exe Windows + README da release.
+> 🪼 **Experimente AGORA, sem instalar nada:** o [**Playground web**](https://suxd-dev.github.io/Axion/playground/) — o visual completo do Axion rodando no navegador. Modo **Demo** responde sozinho (nada sai do seu navegador); modo **Sua chave** conecta uma API key OpenAI-compatible (OpenRouter, Groq, OpenAI, Gemini…) que fica só no seu navegador.
+
+- **Versão atual: V1.3** — push de tag `v*` publica a Release sozinho: ZIP do Termux + tar.gz Linux + axiond.exe Windows + README da release.
 - TikTok: [[suxd@sm-a576b]](https://www.tiktok.com/@a57_user.suxd) · GitHub: [SuXD-Dev](https://github.com/SuXD-Dev)
 
 ---
@@ -26,6 +29,8 @@
 
 ## Destaques
 
+- **🪼 Playground público (v1.3.3)** — [suxd-dev.github.io/Axion/playground](https://suxd-dev.github.io/Axion/playground/): o site todo no GitHub Pages, sem conta e sem servidor. Demo com respostas gravadas sobre o projeto + BYOK (sua API key OpenAI-compatible, streaming SSE direto do navegador pra o provedor). Na home do Pages, o portão de login vira um cartão "prévia web" que leva pro Playground.
+- **Kurage (v1.3)** — oceano de águas-vivas em ASCII glifo a glifo (canvas 2D) como fundo vivo: pulso de nado, raio ao clicar, o mar acorda no modo Work e vira quadro estático no modo calmo.
 - **"Escrevendo…" vivo** — lápis que desenha enquanto a IA pensa; **RevealText**: cada palavra nasce borrada, desce e fica nítida.
 - **Raciocínio Low/Medium/High** — seletor no composer (a temperatura foi pro avançado); o `effort` viaja traduzido por provedor.
 - **AxionAI** — raciocínio visível que escreve, **apaga e reescreve** o próprio texto quando erra, como uma pessoa de verdade.
@@ -171,9 +176,10 @@ axion-cpp/
   web/term.html         # página do terminal (/term)
   deps/nlohmann/json.hpp
 axion-site/             # site Next.js (fontes) + out/ (build pronto)
-  app/                  # / (chat) e /welcome (público)
-  components/           # chat, settings, UI de vidro
-  lib/                  # tema, vidro, sync (cloud prefs), API client, chat
+  app/                  # / (chat), /welcome (público) e /playground (prévia pública)
+  components/           # chat, settings, UI de vidro, playground
+  lib/                  # tema, vidro, sync (cloud prefs), API client, chat, playground
+  app/globals.css       # tema + classes do playground (chip-suggest, composer…)
 axion/system/           # system prompts em camadas: axion.md + axion_web.md + axion_code.md
 axion/skills/           # skills SKILL.md (padrão OpenCode) — carregam via protocolo "SKILL: <id>"
 axion/mcp.example.json  # exemplo de servidores MCP stdio (~/Axion/mcp.json é a config real)
@@ -216,6 +222,7 @@ O modo Work/Code é um agente com ferramentas por protocolo de texto, prompt em 
 | GET/POST | `/api/providers/*` | gateway de provedores, roteamento, LOL-preset |
 | GET | `/term` + `/api/term/*` | terminal real (PTY + SSE) |
 | GET | `/welcome` | página pública de boas-vindas |
+| GET | `/playground` | prévia pública estática (também no GitHub Pages) |
 
 ## Privacidade
 
