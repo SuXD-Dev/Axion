@@ -4,6 +4,19 @@
 > **Leia `CLAUDE.md` primeiro — ele vence este arquivo em qualquer conflito.** Este aqui só registra
 > o que foi feito, o que NÃO foi verificado e o que sobrou.
 
+## ⚡ Entrega de 27/dez (v2): release_body ensinando o portátil + versões alinhadas
+
+A página da Release v1.3.1 publicada não mencionava o zip portátil (o destaque
+da versão!) e a instalação Linux ensinava o fluxo antigo (`LD_LIBRARY_PATH` +
+`--site src/axion-site/out`) que agora é só `bash axion-portable.sh`.
+- `scripts/release_body.sh`: Windows ganhou o `Axion-<tag>-portable-win64.zip`
+  no topo da tabela de assets + link pro PORTABLE.md; Linux usa o launcher.
+- Versões alinhadas em 1.3.2 no `main` (o `--version` e os installers estavam
+  dessincronizados: axiond.cpp 1.3.1, Tauri 1.2.0, site 1.3.2): `axiond.cpp`
+  VERSION → 1.3.2, `tauri.conf.json` version → 1.3.2 (nomes dos .exe/.msi da
+  próxima release viram `Axion_1.3.2_*`). `APP_LABEL` segue "V1.3".
+- Não é tag: a v1.3.2 sai quando o dono quiser (ApprovalCard já está no main).
+
 ## ⚡ Entrega de 27/dez (v1.3.1): Edição PORTÁTIL + fix do CI Windows vermelho
 
 Contexto: o CI `windows-native-build.yml` estava vermelho há 4 runs — o exe
